@@ -223,6 +223,10 @@ class OccupancyGridView extends StatefulWidget {
     this.onRoadEdgeTap,
     this.onRoadNodeMoved,
     this.onRoadNodeMoveEnd,
+    this.onMapLongPressWorld,
+    this.onGridChanged,
+    this.onGlobalCostmapChanged,
+    this.draftMarkerColor,
   });
 
 
@@ -364,6 +368,10 @@ class OccupancyGridView extends StatefulWidget {
   final void Function(RoadEdge edge)? onRoadEdgeTap;
   final void Function(int nodeId, double x, double y)? onRoadNodeMoved;
   final VoidCallback? onRoadNodeMoveEnd;
+  final void Function(Offset worldPoint)? onMapLongPressWorld;
+  final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
+  final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
+  final Color? draftMarkerColor;
 
   @override
 
@@ -655,10 +663,11 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     } else if (_cachedGrid != null && _cachedImage != null) {
       _grid = _cachedGrid;
       _image = _cachedImage;
-      if (widget.onMapLoaded != null) {
+      if (widget.onMapLoaded != null || widget.onGridChanged != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _grid != null) {
             widget.onMapLoaded?.call(_grid!);
+            widget.onGridChanged?.call(_grid!);
           }
         });
       }
@@ -1259,10 +1268,11 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         _grid = grid;
         _image = image;
       });
-      if (widget.onMapLoaded != null) {
+      if (widget.onMapLoaded != null || widget.onGridChanged != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             widget.onMapLoaded?.call(grid);
+            widget.onGridChanged?.call(grid);
           }
         });
       }
@@ -1324,6 +1334,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           _localCostmap = layer;
         }
       });
+      if (isGlobal && widget.onGlobalCostmapChanged != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            widget.onGlobalCostmapChanged?.call(grid);
+          }
+        });
+      }
     } catch (e) {
       debugPrint('Error decoding costmap: $e');
     } finally {
@@ -1348,50 +1365,50 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
 
   /// Places (or re-places) the draft pose — a plain tap, so it coexists
   /// with InteractiveViewer's own pan/zoom recognizer instead of competing
-  /// with it (see the class doc on [posePicking]). Heading starts at 0 and
-  /// is set afterwards by dragging the heading handle, via
-  /// [_updateDraftYaw].
+  /// with it (see the class doc on [posePicking]).
   void _placeDraft(Offset globalPosition) {
     final content = _globalToContent(globalPosition);
     if (content == null) return;
+    final grid = _grid;
+    final currentYaw = widget.draftPoseOverride?.theta ?? _draftYaw;
     setState(() {
       _draftPixel = content;
-      _draftYaw = 0;
+      _draftYaw = currentYaw;
     });
-    _reportDraft();
+    if (grid != null && widget.onDraftPose != null) {
+      final world = _pixelToWorld(grid, content);
+      widget.onDraftPose!(world.dx, world.dy, currentYaw);
+    }
   }
 
   /// Drags the heading handle around the draft marker to set its heading.
-  /// Both the marker's position ([_draftPixel]) and the drag pointer's
+  /// Both the marker's position ([_draftPixel] or [draftPoseOverride]) and the drag pointer's
   /// current position are converted into the same content-pixel space (via
-  /// [_globalToContent]) and compared directly there — no need to know
-  /// where the handle itself is currently drawn on screen at all, which is
-  /// otherwise a surprisingly loaded question once `CompositedTransform*`
-  /// (see [_handleLink]) is what's actually placing it. Ignored within a
-  /// small dead zone right at the marker so a barely-moved touch doesn't
-  /// snap the heading to whatever arbitrary angle a few stray pixels
-  /// imply — sized in content pixels scaled by the current zoom so the
-  /// dead zone reads as a constant ~6 screen px regardless of zoom level,
-  /// same intent as [_OccupancyGridPainter.markerScale].
+  /// [_globalToContent]) and compared directly there.
   void _updateDraftYaw(Offset globalPosition) {
-    final origin = _draftPixel;
+    final grid = _grid;
+    if (grid == null) return;
+    final origin = (widget.draftPoseOverride != null)
+        ? _worldToPixel(grid, widget.draftPoseOverride!.x, widget.draftPoseOverride!.y)
+        : _draftPixel;
     final content = _globalToContent(globalPosition);
     if (origin == null || content == null) return;
     final v = content - origin;
     final viewScale = _controller.value.getMaxScaleOnAxis();
     final deadZone = 6.0 / (viewScale > 0 ? viewScale : 1.0);
     if (v.distance < deadZone) return;
-    setState(() => _draftYaw = atan2(-v.dy, v.dx));
-    _reportDraft();
+    final newYaw = atan2(-v.dy, v.dx);
+    setState(() => _draftYaw = newYaw);
+    final world = _pixelToWorld(grid, origin);
+    widget.onDraftPose?.call(world.dx, world.dy, newYaw);
   }
 
-  void _reportDraft() {
+  void _handleMapLongPress(Offset globalPosition) {
     final grid = _grid;
-    final origin = _draftPixel;
-    final callback = widget.onDraftPose;
-    if (grid == null || origin == null || callback == null) return;
-    final world = _pixelToWorld(grid, origin);
-    callback(world.dx, world.dy, _draftYaw);
+    final contentPoint = _globalToContent(globalPosition);
+    if (grid == null || contentPoint == null) return;
+    final tapWorld = _pixelToWorld(grid, contentPoint);
+    widget.onMapLongPressWorld?.call(tapWorld);
   }
 
   void _onViewTransformChanged() {
@@ -1811,6 +1828,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             roadNetworkEditorMode: widget.roadNetworkEditorMode,
             selectedRoadNodeId: widget.selectedRoadNodeId ?? _draggingRoadNodeId,
             selectedRoadEdgeId: widget.selectedRoadEdgeId,
+            draftMarkerColor: widget.draftMarkerColor,
           ),
         ),
       );
@@ -1861,6 +1879,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             // see the class doc on [posePicking].
             GestureDetector(
               onTapUp: (details) => _placeDraft(details.globalPosition),
+              onLongPressStart: widget.onMapLongPressWorld != null
+                  ? (details) => _handleMapLongPress(details.globalPosition)
+                  : null,
               child: InteractiveViewer(
                 transformationController: _controller,
                 minScale: 0.02,
@@ -2122,9 +2143,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           widget.roadNetworkEditorMode ||
           widget.onRoadNodeTap != null ||
           widget.onRoadEdgeTap != null ||
-          widget.onMapClickWorld != null) {
+          widget.onMapClickWorld != null ||
+          widget.onMapLongPressWorld != null) {
         activeWidget = GestureDetector(
           onTapUp: (details) => _handleMapTap(details.globalPosition),
+          onLongPressStart: widget.onMapLongPressWorld != null
+              ? (details) => _handleMapLongPress(details.globalPosition)
+              : null,
           child: activeChild,
         );
       }
@@ -2300,6 +2325,7 @@ class _OccupancyGridPainter extends CustomPainter {
     this.roadNetworkEditorMode = false,
     this.selectedRoadNodeId,
     this.selectedRoadEdgeId,
+    this.draftMarkerColor,
   });
 
   final ui.Image image;
@@ -2335,6 +2361,7 @@ class _OccupancyGridPainter extends CustomPainter {
   final bool roadNetworkEditorMode;
   final int? selectedRoadNodeId;
   final int? selectedRoadEdgeId;
+  final Color? draftMarkerColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2436,7 +2463,8 @@ class _OccupancyGridPainter extends CustomPainter {
 
     final draft = draftPixel;
     if (draft != null) {
-      _drawPickerMarker(canvas, draft, draftYaw, AppColors.accent,
+      _drawPickerMarker(
+          canvas, draft, draftYaw, draftMarkerColor ?? AppColors.accent,
           sizeScale: markerScale);
     }
 
@@ -3688,7 +3716,8 @@ class _OccupancyGridPainter extends CustomPainter {
       oldDelegate.showRoadNetwork != showRoadNetwork ||
       oldDelegate.roadNetworkEditorMode != roadNetworkEditorMode ||
       oldDelegate.selectedRoadNodeId != selectedRoadNodeId ||
-      oldDelegate.selectedRoadEdgeId != selectedRoadEdgeId;
+      oldDelegate.selectedRoadEdgeId != selectedRoadEdgeId ||
+      oldDelegate.draftMarkerColor != draftMarkerColor;
 }
 
 /// A lightweight render proxy that captures the painted map's [RenderBox]

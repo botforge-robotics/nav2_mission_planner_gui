@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:geometry_msgs/msg.dart' as geometry_msgs;
+import 'package:nav_msgs/msg.dart' as nav_msgs;
 import 'package:provider/provider.dart';
 import 'package:ros2_api/ros2_api.dart';
 
@@ -26,6 +27,7 @@ import '../../widgets/design/fade_in.dart';
 import '../../widgets/design/hud_chip.dart';
 import '../../widgets/map/not_localized_banner.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
+import '../../widgets/map/goal_pose_validator.dart';
 import '../../widgets/navigation/dock_action_sheet.dart';
 import '../../widgets/teleop/drive_pad.dart';
 import '../maps/map_view_screen.dart';
@@ -78,6 +80,12 @@ class _TeleopScreenState extends State<TeleopScreen> {
   bool _requestedLocations = false;
   ({double x, double y, double theta})? _dockPose;
   int? _selectedRoadNodeId;
+  bool _goalSelectorActive = false;
+  ({double x, double y, double theta})? _draftGoalPose;
+  GoalValidationResult? _goalValidation;
+  bool _sendingGoal = false;
+  nav_msgs.OccupancyGrid? _mapGrid;
+  nav_msgs.OccupancyGrid? _costmapGrid;
 
   @override
   void initState() {
@@ -185,6 +193,164 @@ class _TeleopScreenState extends State<TeleopScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to cancel navigation: $e')),
       );
+    }
+  }
+
+  void _onMapLongPress(Offset worldPoint) {
+    final telemetry = context.read<RobotTelemetryProvider>();
+    final robotYaw = telemetry.poseTheta ?? 0.0;
+    final initialPose = (
+      x: double.parse(worldPoint.dx.toStringAsFixed(3)),
+      y: double.parse(worldPoint.dy.toStringAsFixed(3)),
+      theta: robotYaw,
+    );
+    final validation = GoalPoseValidator.validate(
+      x: initialPose.x,
+      y: initialPose.y,
+      grid: _mapGrid,
+      globalCostmap: _costmapGrid,
+      zones: ZonesController.instance.value,
+    );
+    setState(() {
+      _goalSelectorActive = true;
+      _draftGoalPose = initialPose;
+      _goalValidation = validation;
+    });
+  }
+
+  void _onDraftPoseChanged(double x, double y, double theta) {
+    final newPose = (
+      x: double.parse(x.toStringAsFixed(3)),
+      y: double.parse(y.toStringAsFixed(3)),
+      theta: theta,
+    );
+    final validation = GoalPoseValidator.validate(
+      x: newPose.x,
+      y: newPose.y,
+      grid: _mapGrid,
+      globalCostmap: _costmapGrid,
+      zones: ZonesController.instance.value,
+    );
+    setState(() {
+      _draftGoalPose = newPose;
+      _goalValidation = validation;
+    });
+  }
+
+  void _setDraftGoalHeading(double yaw) {
+    if (_draftGoalPose == null) return;
+    _onDraftPoseChanged(_draftGoalPose!.x, _draftGoalPose!.y, yaw);
+  }
+
+  void _cancelGoalMarker() {
+    setState(() {
+      _goalSelectorActive = false;
+      _draftGoalPose = null;
+      _goalValidation = null;
+    });
+  }
+
+  Future<void> _sendManualGoal() async {
+    final pose = _draftGoalPose;
+    final validation = _goalValidation;
+    final api = _api;
+    if (pose == null || api == null) return;
+    if (validation != null && !validation.isValid) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Cannot dispatch goal: ${validation.message}'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _sendingGoal = true);
+    try {
+      await api.goToPose(pose.x, pose.y, theta: pose.theta, replace: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Nav2 accepted navigation goal at (${pose.x.toStringAsFixed(2)}, ${pose.y.toStringAsFixed(2)})',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: const Color(0xFF059669),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+      setState(() {
+        _goalSelectorActive = false;
+        _draftGoalPose = null;
+        _goalValidation = null;
+      });
+      _pollNavigationStatus();
+    } on SdkApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.error_outline, color: Colors.white, size: 20),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Nav2 rejected goal (${e.code}): ${e.message}',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.of(context).danger,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to dispatch navigation goal: $e'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sendingGoal = false);
+    }
+  }
+
+  void _onGridChanged(nav_msgs.OccupancyGrid grid) {
+    _mapGrid = grid;
+    if (_goalSelectorActive && _draftGoalPose != null) {
+      setState(() {
+        _goalValidation = GoalPoseValidator.validate(
+          x: _draftGoalPose!.x,
+          y: _draftGoalPose!.y,
+          grid: _mapGrid,
+          globalCostmap: _costmapGrid,
+          zones: ZonesController.instance.value,
+        );
+      });
+    }
+  }
+
+  void _onGlobalCostmapChanged(nav_msgs.OccupancyGrid costmap) {
+    _costmapGrid = costmap;
+    if (_goalSelectorActive && _draftGoalPose != null) {
+      setState(() {
+        _goalValidation = GoalPoseValidator.validate(
+          x: _draftGoalPose!.x,
+          y: _draftGoalPose!.y,
+          grid: _mapGrid,
+          globalCostmap: _costmapGrid,
+          zones: ZonesController.instance.value,
+        );
+      });
     }
   }
 
@@ -665,6 +831,17 @@ class _TeleopScreenState extends State<TeleopScreen> {
                           navStatus: _navStatus,
                           distanceTraveled: _distanceTraveled,
                           onCancelNavigation: _cancelActiveNavigation,
+                          goalSelectorActive: _goalSelectorActive,
+                          draftGoalPose: _draftGoalPose,
+                          goalValidation: _goalValidation,
+                          sendingGoal: _sendingGoal,
+                          onMapLongPress: _onMapLongPress,
+                          onDraftPoseChanged: _onDraftPoseChanged,
+                          onSendGoal: _sendManualGoal,
+                          onCancelMarker: _cancelGoalMarker,
+                          onSetHeading: _setDraftGoalHeading,
+                          onGridChanged: _onGridChanged,
+                          onGlobalCostmapChanged: _onGlobalCostmapChanged,
                         ),
                       ),
                     ),
@@ -831,6 +1008,17 @@ class _TeleopScreenState extends State<TeleopScreen> {
                       navStatus: _navStatus,
                       distanceTraveled: _distanceTraveled,
                       onCancelNavigation: _cancelActiveNavigation,
+                      goalSelectorActive: _goalSelectorActive,
+                      draftGoalPose: _draftGoalPose,
+                      goalValidation: _goalValidation,
+                      sendingGoal: _sendingGoal,
+                      onMapLongPress: _onMapLongPress,
+                      onDraftPoseChanged: _onDraftPoseChanged,
+                      onSendGoal: _sendManualGoal,
+                      onCancelMarker: _cancelGoalMarker,
+                      onSetHeading: _setDraftGoalHeading,
+                      onGridChanged: _onGridChanged,
+                      onGlobalCostmapChanged: _onGlobalCostmapChanged,
                     ),
                   ),
                   Expanded(
@@ -972,6 +1160,17 @@ class _LiveMapSection extends StatelessWidget {
     this.navStatus,
     this.distanceTraveled = 0.0,
     this.onCancelNavigation,
+    this.goalSelectorActive = false,
+    this.draftGoalPose,
+    this.goalValidation,
+    this.sendingGoal = false,
+    this.onMapLongPress,
+    this.onDraftPoseChanged,
+    this.onSendGoal,
+    this.onCancelMarker,
+    this.onSetHeading,
+    this.onGridChanged,
+    this.onGlobalCostmapChanged,
   });
 
   final Ros2? ros2;
@@ -985,6 +1184,17 @@ class _LiveMapSection extends StatelessWidget {
   final Map<String, dynamic>? navStatus;
   final double distanceTraveled;
   final VoidCallback? onCancelNavigation;
+  final bool goalSelectorActive;
+  final ({double x, double y, double theta})? draftGoalPose;
+  final GoalValidationResult? goalValidation;
+  final bool sendingGoal;
+  final void Function(Offset worldPoint)? onMapLongPress;
+  final void Function(double x, double y, double theta)? onDraftPoseChanged;
+  final VoidCallback? onSendGoal;
+  final VoidCallback? onCancelMarker;
+  final ValueChanged<double>? onSetHeading;
+  final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
+  final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
 
   /// Tapping a location or dock pin sends the robot there — the map's own
   /// pins are now the way to do that from Teleop, replacing the separate
@@ -995,8 +1205,9 @@ class _LiveMapSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     Widget mapContent = Container(
-      color: AppColors.of(context).surfaceSunken,
+      color: colors.surfaceSunken,
       child: ros2 == null
           ? const Center(child: Text('Not connected.'))
           : Stack(
@@ -1047,10 +1258,22 @@ class _LiveMapSection extends StatelessWidget {
                         // The banner below takes over "not localized"
                         // messaging here.
                         showLocalizationBadge: false,
+                        posePicking: goalSelectorActive,
+                        draftPoseOverride: draftGoalPose,
+                        draftMarkerColor: goalValidation != null
+                            ? (goalValidation!.isValid
+                                ? const Color(0xFF10B981)
+                                : goalValidation!.type.color)
+                            : null,
+                        onDraftPose: onDraftPoseChanged,
+                        onMapLongPressWorld: onMapLongPress,
+                        onGridChanged: onGridChanged,
+                        onGlobalCostmapChanged: onGlobalCostmapChanged,
                       ),
                     ),
                   ),
                 ),
+                // Top-Left: Position or Not Localized Banner
                 if (telemetry.localized)
                   Positioned(
                     left: AppSpacing.sm,
@@ -1087,15 +1310,138 @@ class _LiveMapSection extends StatelessWidget {
                       },
                     ),
                   ),
-                Positioned(
-                  left: AppSpacing.sm,
-                  bottom: AppSpacing.sm,
-                  child: HudChip(
-                    text: telemetry.linearSpeedMps != null
-                        ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
-                        : '— m/s',
+
+                // Top-Right: Active Navigation HUD or Idle Hint Chip
+                if (navStatus != null && navStatus!['state'] == 'active')
+                  Positioned(
+                    top: AppSpacing.sm,
+                    right: AppSpacing.sm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: colors.primary.withValues(alpha: 0.6)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.25),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Navigating to goal...',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: colors.textPrimary,
+                            ),
+                          ),
+                          if (onCancelNavigation != null) ...[
+                            const SizedBox(width: 10),
+                            InkWell(
+                              onTap: onCancelNavigation,
+                              borderRadius: BorderRadius.circular(999),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: AppColors.danger,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.close_rounded, size: 12, color: Colors.white),
+                                    SizedBox(width: 3),
+                                    Text(
+                                      'Cancel Goal',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  )
+                else if (!goalSelectorActive)
+                  Positioned(
+                    top: AppSpacing.sm,
+                    right: AppSpacing.sm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: 0.82),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: colors.border.withValues(alpha: 0.6)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.touch_app_rounded, size: 13, color: colors.primary),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Long-press map to set goal',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+
+                // Bottom-Left: Speed HUD (only when selector is not active)
+                if (!goalSelectorActive)
+                  Positioned(
+                    left: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: HudChip(
+                      text: telemetry.linearSpeedMps != null
+                          ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
+                          : '— m/s',
+                    ),
+                  ),
+
+                // Bottom-Center: Floating Goal Selector HUD Card
+                if (goalSelectorActive && draftGoalPose != null)
+                  Positioned(
+                    left: AppSpacing.sm,
+                    right: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: Center(
+                      child: _GoalSelectorHud(
+                        pose: draftGoalPose!,
+                        validation: goalValidation,
+                        sending: sendingGoal,
+                        onSend: onSendGoal ?? () {},
+                        onCancel: onCancelMarker ?? () {},
+                        onSetHeading: onSetHeading ?? (_) {},
+                        robotHeading: telemetry.poseTheta,
+                      ),
+                    ),
+                  ),
               ],
             ),
     );
@@ -1103,7 +1449,7 @@ class _LiveMapSection extends StatelessWidget {
     final map = isDesktop
         ? mapContent
         : SizedBox(
-            height: 280,
+            height: goalSelectorActive ? 370 : 280,
             width: double.infinity,
             child: mapContent,
           );
@@ -1114,6 +1460,263 @@ class _LiveMapSection extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         child: map,
+      ),
+    );
+  }
+}
+
+/// Floating HUD card overlaid on the live map when the operator long-presses to place a goal pose.
+class _GoalSelectorHud extends StatelessWidget {
+  const _GoalSelectorHud({
+    required this.pose,
+    required this.validation,
+    required this.sending,
+    required this.onSend,
+    required this.onCancel,
+    required this.onSetHeading,
+    this.robotHeading,
+  });
+
+  final ({double x, double y, double theta}) pose;
+  final GoalValidationResult? validation;
+  final bool sending;
+  final VoidCallback onSend;
+  final VoidCallback onCancel;
+  final ValueChanged<double> onSetHeading;
+  final double? robotHeading;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final isValid = validation?.isValid ?? false;
+    final valType = validation?.type ?? GoalSpaceValidationType.noMapLoaded;
+    final valMessage = validation?.message ?? 'Validating destination...';
+
+    // Formatted heading in degrees [0, 360)
+    final deg = (((pose.theta * 180 / pi) % 360 + 360) % 360).round();
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 480),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isValid ? colors.primary.withValues(alpha: 0.8) : valType.color,
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Row 1: Target Coordinates & Dismiss Button
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: (isValid ? colors.primary : valType.color).withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.place_rounded,
+                  size: 18,
+                  color: isValid ? colors.primary : valType.color,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Manual Navigation Goal',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'x: ${pose.x.toStringAsFixed(2)}m  y: ${pose.y.toStringAsFixed(2)}m  θ: $deg°',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colors.textSecondary,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 20),
+                tooltip: 'Cancel Marker',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: onCancel,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Row 2: Validation Status Badge
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: valType.color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: valType.color.withValues(alpha: 0.4)),
+            ),
+            child: Row(
+              children: [
+                Icon(valType.icon, size: 16, color: valType.color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    valMessage,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: valType.color,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+
+          // Row 3: Heading Quick Presets
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                Text(
+                  'Heading: ',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                _HeadingChip(label: '0° E', yaw: 0.0, currentYaw: pose.theta, onSelect: onSetHeading),
+                const SizedBox(width: 4),
+                _HeadingChip(label: '90° N', yaw: pi / 2, currentYaw: pose.theta, onSelect: onSetHeading),
+                const SizedBox(width: 4),
+                _HeadingChip(label: '180° W', yaw: pi, currentYaw: pose.theta, onSelect: onSetHeading),
+                const SizedBox(width: 4),
+                _HeadingChip(label: '270° S', yaw: -pi / 2, currentYaw: pose.theta, onSelect: onSetHeading),
+                if (robotHeading != null) ...[
+                  const SizedBox(width: 4),
+                  _HeadingChip(
+                    label: 'Match Robot',
+                    yaw: robotHeading!,
+                    currentYaw: pose.theta,
+                    onSelect: onSetHeading,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Row 4: Action Buttons
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    side: BorderSide(color: colors.border),
+                  ),
+                  onPressed: onCancel,
+                  child: const Text('Cancel Marker', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.textOnPrimary,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: (!isValid || sending) ? null : onSend,
+                  icon: sending
+                      ? SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: colors.textOnPrimary),
+                        )
+                      : const Icon(Icons.send_rounded, size: 16),
+                  label: Text(
+                    sending ? 'Dispatching...' : 'Send Goal',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HeadingChip extends StatelessWidget {
+  const _HeadingChip({
+    required this.label,
+    required this.yaw,
+    required this.currentYaw,
+    required this.onSelect,
+  });
+
+  final String label;
+  final double yaw;
+  final double currentYaw;
+  final ValueChanged<double> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final diff = (yaw - currentYaw).abs() % (2 * pi);
+    final isSelected = diff < 0.18 || (2 * pi - diff) < 0.18;
+
+    return InkWell(
+      onTap: () => onSelect(yaw),
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        decoration: BoxDecoration(
+          color: isSelected ? colors.primary.withValues(alpha: 0.2) : colors.surface,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: isSelected ? colors.primary : colors.border,
+            width: isSelected ? 1.2 : 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            color: isSelected ? colors.primary : colors.textPrimary,
+          ),
+        ),
       ),
     );
   }
