@@ -237,11 +237,6 @@ class _TeleopScreenState extends State<TeleopScreen> {
     });
   }
 
-  void _setDraftGoalHeading(double yaw) {
-    if (_draftGoalPose == null) return;
-    _onDraftPoseChanged(_draftGoalPose!.x, _draftGoalPose!.y, yaw);
-  }
-
   void _cancelGoalMarker() {
     setState(() {
       _goalSelectorActive = false;
@@ -839,7 +834,6 @@ class _TeleopScreenState extends State<TeleopScreen> {
                           onDraftPoseChanged: _onDraftPoseChanged,
                           onSendGoal: _sendManualGoal,
                           onCancelMarker: _cancelGoalMarker,
-                          onSetHeading: _setDraftGoalHeading,
                           onGridChanged: _onGridChanged,
                           onGlobalCostmapChanged: _onGlobalCostmapChanged,
                         ),
@@ -1016,7 +1010,6 @@ class _TeleopScreenState extends State<TeleopScreen> {
                       onDraftPoseChanged: _onDraftPoseChanged,
                       onSendGoal: _sendManualGoal,
                       onCancelMarker: _cancelGoalMarker,
-                      onSetHeading: _setDraftGoalHeading,
                       onGridChanged: _onGridChanged,
                       onGlobalCostmapChanged: _onGlobalCostmapChanged,
                     ),
@@ -1168,7 +1161,6 @@ class _LiveMapSection extends StatelessWidget {
     this.onDraftPoseChanged,
     this.onSendGoal,
     this.onCancelMarker,
-    this.onSetHeading,
     this.onGridChanged,
     this.onGlobalCostmapChanged,
   });
@@ -1192,7 +1184,6 @@ class _LiveMapSection extends StatelessWidget {
   final void Function(double x, double y, double theta)? onDraftPoseChanged;
   final VoidCallback? onSendGoal;
   final VoidCallback? onCancelMarker;
-  final ValueChanged<double>? onSetHeading;
   final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
   final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
 
@@ -1311,79 +1302,8 @@ class _LiveMapSection extends StatelessWidget {
                     ),
                   ),
 
-                // Top-Right: Active Navigation HUD or Idle Hint Chip
-                if (navStatus != null && navStatus!['state'] == 'active')
-                  Positioned(
-                    top: AppSpacing.sm,
-                    right: AppSpacing.sm,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: colors.surface.withValues(alpha: 0.94),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(color: colors.primary.withValues(alpha: 0.6)),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.25),
-                            blurRadius: 4,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: colors.primary,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Navigating to goal...',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: colors.textPrimary,
-                            ),
-                          ),
-                          if (onCancelNavigation != null) ...[
-                            const SizedBox(width: 10),
-                            InkWell(
-                              onTap: onCancelNavigation,
-                              borderRadius: BorderRadius.circular(999),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: AppColors.danger,
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: const Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.close_rounded, size: 12, color: Colors.white),
-                                    SizedBox(width: 3),
-                                    Text(
-                                      'Cancel Goal',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  )
-                else if (!goalSelectorActive)
+                // Top-Right: Idle Hint Chip (only when marker selector is not active)
+                if (!goalSelectorActive)
                   Positioned(
                     top: AppSpacing.sm,
                     right: AppSpacing.sm,
@@ -1437,8 +1357,6 @@ class _LiveMapSection extends StatelessWidget {
                         sending: sendingGoal,
                         onSend: onSendGoal ?? () {},
                         onCancel: onCancelMarker ?? () {},
-                        onSetHeading: onSetHeading ?? (_) {},
-                        robotHeading: telemetry.poseTheta,
                       ),
                     ),
                   ),
@@ -1449,7 +1367,7 @@ class _LiveMapSection extends StatelessWidget {
     final map = isDesktop
         ? mapContent
         : SizedBox(
-            height: goalSelectorActive ? 370 : 280,
+            height: goalSelectorActive ? 320 : 280,
             width: double.infinity,
             child: mapContent,
           );
@@ -1473,8 +1391,6 @@ class _GoalSelectorHud extends StatelessWidget {
     required this.sending,
     required this.onSend,
     required this.onCancel,
-    required this.onSetHeading,
-    this.robotHeading,
   });
 
   final ({double x, double y, double theta}) pose;
@@ -1482,8 +1398,6 @@ class _GoalSelectorHud extends StatelessWidget {
   final bool sending;
   final VoidCallback onSend;
   final VoidCallback onCancel;
-  final ValueChanged<double> onSetHeading;
-  final double? robotHeading;
 
   @override
   Widget build(BuildContext context) {
@@ -1595,43 +1509,9 @@ class _GoalSelectorHud extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 8),
-
-          // Row 3: Heading Quick Presets
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                Text(
-                  'Heading: ',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: colors.textSecondary,
-                  ),
-                ),
-                _HeadingChip(label: '0° E', yaw: 0.0, currentYaw: pose.theta, onSelect: onSetHeading),
-                const SizedBox(width: 4),
-                _HeadingChip(label: '90° N', yaw: pi / 2, currentYaw: pose.theta, onSelect: onSetHeading),
-                const SizedBox(width: 4),
-                _HeadingChip(label: '180° W', yaw: pi, currentYaw: pose.theta, onSelect: onSetHeading),
-                const SizedBox(width: 4),
-                _HeadingChip(label: '270° S', yaw: -pi / 2, currentYaw: pose.theta, onSelect: onSetHeading),
-                if (robotHeading != null) ...[
-                  const SizedBox(width: 4),
-                  _HeadingChip(
-                    label: 'Match Robot',
-                    yaw: robotHeading!,
-                    currentYaw: pose.theta,
-                    onSelect: onSetHeading,
-                  ),
-                ],
-              ],
-            ),
-          ),
           const SizedBox(height: 10),
 
-          // Row 4: Action Buttons
+          // Row 3: Action Buttons
           Row(
             children: [
               Expanded(
@@ -1672,51 +1552,6 @@ class _GoalSelectorHud extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _HeadingChip extends StatelessWidget {
-  const _HeadingChip({
-    required this.label,
-    required this.yaw,
-    required this.currentYaw,
-    required this.onSelect,
-  });
-
-  final String label;
-  final double yaw;
-  final double currentYaw;
-  final ValueChanged<double> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AppColors.of(context);
-    final diff = (yaw - currentYaw).abs() % (2 * pi);
-    final isSelected = diff < 0.18 || (2 * pi - diff) < 0.18;
-
-    return InkWell(
-      onTap: () => onSelect(yaw),
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-        decoration: BoxDecoration(
-          color: isSelected ? colors.primary.withValues(alpha: 0.2) : colors.surface,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: isSelected ? colors.primary : colors.border,
-            width: isSelected ? 1.2 : 0.8,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 10,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            color: isSelected ? colors.primary : colors.textPrimary,
-          ),
-        ),
       ),
     );
   }
