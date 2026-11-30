@@ -1,6 +1,6 @@
 name: nav2_mission_planner
 description: "Nav2 Mission Planner - A comprehensive ROS2 navigation mission planning application for mobile devices."
-version: 2.3.0+11
+version: 2.4.0+12
 publish_to: none
 
 environment:
