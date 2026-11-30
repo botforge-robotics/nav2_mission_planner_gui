@@ -5,6 +5,7 @@ import 'package:ros2_api/ros2_api.dart';
 
 import '../../providers/connection_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
+import '../../services/active_map_controller.dart';
 import '../../services/locations_controller.dart';
 import '../../services/sdk_api_service.dart';
 import '../../theme/app_theme.dart';
@@ -140,78 +141,78 @@ class _MapsListScreenState extends State<MapsListScreen> {
             : SdkStateBuilder(
                 robotIp: robotIp,
                 builder: (context, sdkState) {
-                  final activeMap = sdkState.mapName;
-                  if (isDesktop) {
-                    return _DesktopMapsView(
-                      maps: _maps,
-                      error: _error,
-                      activeMap: activeMap,
-                      query: _query,
-                      onQueryChanged: (v) =>
-                          setState(() => _query = v.trim().toLowerCase()),
-                      ros2: connection.ros2,
-                      robotIp: robotIp,
-                      onRetry: _load,
-                      onCreateMap: () => _createMap(context),
-                    );
-                  }
-                  return CenteredFormColumn(
-                    maxWidth:
-                        Breakpoints.of(context) == DeviceClass.desktop ? 960 : 720,
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            decoration: InputDecoration(
-                              hintText: 'Search maps',
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              // The one screen this session that borrows the
-                              // Stitch mockup's fully-pill search field
-                              // rather than the app's usual 12px input
-                              // radius — a deliberate, scoped match to that
-                              // reference, not a global input-style change.
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(999),
-                                borderSide:
-                                    const BorderSide(color: AppColors.border),
+                  return ValueListenableBuilder<String?>(
+                    valueListenable: ActiveMapController.instance,
+                    builder: (context, activeCtrlMap, _) {
+                      final activeMap = activeCtrlMap ?? sdkState.mapName;
+                      if (isDesktop) {
+                        return _DesktopMapsView(
+                          maps: _maps,
+                          error: _error,
+                          activeMap: activeMap,
+                          query: _query,
+                          onQueryChanged: (v) =>
+                              setState(() => _query = v.trim().toLowerCase()),
+                          ros2: connection.ros2,
+                          robotIp: robotIp,
+                          onRetry: _load,
+                          onCreateMap: () => _createMap(context),
+                        );
+                      }
+                      return CenteredFormColumn(
+                        maxWidth:
+                            Breakpoints.of(context) == DeviceClass.desktop ? 960 : 720,
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.lg),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextField(
+                                decoration: InputDecoration(
+                                  hintText: 'Search maps',
+                                  prefixIcon: const Icon(Icons.search_rounded),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    borderSide:
+                                        const BorderSide(color: AppColors.border),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    borderSide:
+                                        const BorderSide(color: AppColors.border),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    borderSide: const BorderSide(
+                                        color: AppColors.primary, width: 1.5),
+                                  ),
+                                ),
+                                onChanged: (v) =>
+                                    setState(() => _query = v.trim().toLowerCase()),
                               ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(999),
-                                borderSide:
-                                    const BorderSide(color: AppColors.border),
+                              const SizedBox(height: AppSpacing.lg),
+                              Expanded(
+                                child: _Body(
+                                  maps: _maps,
+                                  error: _error,
+                                  activeMap: activeMap,
+                                  query: _query,
+                                  ros2: connection.ros2,
+                                  robotIp: robotIp,
+                                  onRetry: _load,
+                                ),
                               ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(999),
-                                borderSide: const BorderSide(
-                                    color: AppColors.primary, width: 1.5),
+                              const SizedBox(height: AppSpacing.md),
+                              ElevatedButton.icon(
+                                onPressed: () => _createMap(context),
+                                icon: const Icon(Icons.add_rounded),
+                                label: const Text('Create Map'),
                               ),
-                            ),
-                            onChanged: (v) =>
-                                setState(() => _query = v.trim().toLowerCase()),
+                            ],
                           ),
-                          const SizedBox(height: AppSpacing.lg),
-                          Expanded(
-                            child: _Body(
-                              maps: _maps,
-                              error: _error,
-                              activeMap: activeMap,
-                              query: _query,
-                              ros2: connection.ros2,
-                              robotIp: robotIp,
-                              onRetry: _load,
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-                          ElevatedButton.icon(
-                            onPressed: () => _createMap(context),
-                            icon: const Icon(Icons.add_rounded),
-                            label: const Text('Create Map'),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   );
                 },
               ),
@@ -271,7 +272,7 @@ class _BodyState extends State<_Body> {
 
     setState(() => _switching = true);
     try {
-      await SdkApiService(ip).activateMap(name);
+      await ActiveMapController.instance.switchMap(SdkApiService(ip), name);
       if (!mounted) return;
       // activateMap (handlers/mode.py's switch_mode) returns as soon as
       // launch_manager confirms navigation_launch *started* — map_server
@@ -511,7 +512,8 @@ class _BodyState extends State<_Body> {
                               ? OccupancyGridView(
                                   ros2: ros2,
                                   interactive: false,
-                                  showRobot: false)
+                                  showRobot: false,
+                                  mapName: activeMap)
                               : Center(
                                   child: Icon(Icons.map_outlined,
                                       color: colors.textTertiary, size: 28),
@@ -584,7 +586,7 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
 
     setState(() => _switching = true);
     try {
-      await SdkApiService(ip).activateMap(name);
+      await ActiveMapController.instance.switchMap(SdkApiService(ip), name);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
@@ -989,6 +991,7 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                       initialPose: telemetry.rawPose,
                                       initialPath: telemetry.currentPath,
                                       showDock: true,
+                                      mapName: activeMap,
                                     ),
                                   ),
                                 ),

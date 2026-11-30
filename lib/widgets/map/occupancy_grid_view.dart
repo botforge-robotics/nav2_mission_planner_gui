@@ -16,10 +16,11 @@ import 'package:tf2_msgs/msg.dart' as tf2_msgs;
 
 import '../../models/map_zone.dart';
 import '../../models/road_network.dart';
+import '../../services/active_map_controller.dart';
 import '../../theme/app_theme.dart';
 import '../design/fade_in.dart';
-
 import '../design/skeleton.dart';
+import 'goal_pose_validator.dart';
 
 /// Converts a map-frame world point to the base map's own pixel space —
 /// the coordinate system every overlay in this file (robot, dock, saved
@@ -227,7 +228,35 @@ class OccupancyGridView extends StatefulWidget {
     this.onGridChanged,
     this.onGlobalCostmapChanged,
     this.draftMarkerColor,
+    this.mapName,
+    this.robotRadius = GoalPoseValidator.robotRadiusMeters,
   });
+
+  /// The active map name to display, or null to track [ActiveMapController.instance.activeMap].
+  final String? mapName;
+
+  /// Physical circular footprint radius of the robot in meters (default 0.15m = 30cm diameter).
+  final double robotRadius;
+
+  static final Set<_OccupancyGridViewState> _activeInstances = {};
+
+  /// Clears the static grid cache across all OccupancyGridView widgets.
+  /// If [newMapName] is provided, sets [_cachedMapName] to expect that map.
+  static void clearMapCache({String? newMapName}) {
+    _OccupancyGridViewState._cachedGrid = null;
+    _OccupancyGridViewState._cachedImage = null;
+    _OccupancyGridViewState._cachedMapName = newMapName;
+    for (final state in List<_OccupancyGridViewState>.from(_activeInstances)) {
+      state.clearAndReload(targetMapName: newMapName);
+    }
+  }
+
+  /// Instructs all active OccupancyGridView widgets to re-fetch the active map.
+  static void reloadActiveMap({String? targetMapName}) {
+    for (final state in List<_OccupancyGridViewState>.from(_activeInstances)) {
+      state.reloadMap(force: true, targetMapName: targetMapName);
+    }
+  }
 
 
   final Ros2 ros2;
@@ -403,6 +432,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   _RigidTransform2D? _mapOdomTransform;
 
   Subscriber<geometry_msgs.PoseWithCovarianceStamped>? _slamPoseSub;
+  static String? _cachedMapName;
   static nav_msgs.OccupancyGrid? _cachedGrid;
   static ui.Image? _cachedImage;
   static bool? _cachedIsDark;
@@ -649,15 +679,28 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       widget.transformationController ??
       (_ownedController ??= TransformationController());
 
+  Timer? _mapRetryTimer;
+
   @override
   void initState() {
     super.initState();
+    OccupancyGridView._activeInstances.add(this);
+    ActiveMapController.instance.addListener(_onActiveMapChanged);
     _pose = widget.initialPose;
     _path = widget.initialPath;
     final activeIsDark = AppThemeController.instance.isDarkMode;
     if (_cachedIsDark != null && _cachedIsDark != activeIsDark) {
       _cachedImage = null;
     }
+
+    final expectedMap = widget.mapName ?? ActiveMapController.instance.activeMap;
+    if (_cachedMapName != null && expectedMap != null && _cachedMapName != expectedMap) {
+      // Invalidate stale cache from previous map session
+      _cachedGrid = null;
+      _cachedImage = null;
+      _cachedMapName = expectedMap;
+    }
+
     if (widget.isMapping) {
       _initMappingPlaceholderGrid();
     } else if (_cachedGrid != null && _cachedImage != null) {
@@ -679,6 +722,56 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // high zoom instead of staying a legible, constant-size "you are here".
     _controller.addListener(_onViewTransformChanged);
     _subscribeAll();
+  }
+
+  void _onActiveMapChanged() {
+    if (!mounted || widget.isMapping) return;
+    final current = widget.mapName ?? ActiveMapController.instance.activeMap;
+    if (current != null && current != _cachedMapName) {
+      clearAndReload(targetMapName: current);
+    }
+  }
+
+  /// Wipes active and cached map pixels and triggers fresh map re-fetch.
+  void clearAndReload({String? targetMapName}) {
+    if (!mounted || widget.isMapping) return;
+    setState(() {
+      _grid = null;
+      _image = null;
+      _path = null;
+      _globalCostmap = null;
+      _localCostmap = null;
+    });
+    _resubscribeMap();
+    reloadMap(force: true, targetMapName: targetMapName);
+  }
+
+  /// Re-fetches the occupancy grid map from both ROS2 service and SDK HTTP fallback.
+  void reloadMap({bool force = false, String? targetMapName}) {
+    if (!mounted || widget.isMapping) return;
+    _fetchMapViaService(force: force);
+    _fetchMapViaHttp(force: force, targetMapName: targetMapName);
+
+    _mapRetryTimer?.cancel();
+    int retryCount = 0;
+    _mapRetryTimer = Timer.periodic(const Duration(milliseconds: 900), (timer) {
+      if (!mounted || (_grid != null && !_isPlaceholderGrid && !force)) {
+        timer.cancel();
+        return;
+      }
+      retryCount++;
+      _fetchMapViaService(force: force);
+      _fetchMapViaHttp(force: force, targetMapName: targetMapName);
+      if (retryCount >= 6) {
+        timer.cancel();
+      }
+    });
+  }
+
+  void _resubscribeMap() {
+    _mapSub?.unsubscribe();
+    _mapSub = null;
+    _subscribeMap();
   }
 
   @override
@@ -726,9 +819,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     });
   }
 
-  Future<void> _fetchMapViaHttp() async {
+  Future<void> _fetchMapViaHttp({bool force = false, String? targetMapName}) async {
     if (widget.isMapping) return; // In live mapping, ROS2 /map topic is the source of truth; avoid stale HTTP map cache
-    if (_grid != null && !_isPlaceholderGrid) return;
+    if (!force && _grid != null && !_isPlaceholderGrid) return;
     try {
       final ros2Url = widget.ros2.url?.toString();
       if (ros2Url == null || ros2Url.isEmpty) return;
@@ -739,10 +832,15 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       final httpUri = Uri.parse('http://$host:8090/api/v1/maps/current/info?include_data=1');
       final resp = await http.get(httpUri).timeout(const Duration(seconds: 4));
       if (resp.statusCode != 200 || !mounted) return;
-      if (_grid != null && !_isPlaceholderGrid) return;
+      if (!force && _grid != null && !_isPlaceholderGrid) return;
 
       final dynamic data = jsonDecode(resp.body);
       if (data is! Map || data['loaded'] != true) return;
+      final currentLoaded = data['current'] as String?;
+      if (targetMapName != null && currentLoaded != null && currentLoaded != targetMapName) {
+        // Robot is still in the middle of activating the target map; wait for subsequent retry
+        return;
+      }
       final width = (data['width'] as num?)?.toInt() ?? 0;
       final height = (data['height'] as num?)?.toInt() ?? 0;
       final resolution = (data['resolution'] as num?)?.toDouble() ?? 0.05;
@@ -773,7 +871,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         data: gridData,
       );
 
-      if (mounted && (_grid == null || _isPlaceholderGrid)) {
+      _cachedMapName = currentLoaded ?? targetMapName ?? _cachedMapName;
+      if (mounted) {
         await _onGrid(grid);
       }
     } catch (e) {
@@ -781,8 +880,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     }
   }
 
-  Future<void> _fetchMapViaService() async {
-    if (_grid != null && !_isPlaceholderGrid) return;
+  Future<void> _fetchMapViaService({bool force = false}) async {
+    if (!force && _grid != null && !_isPlaceholderGrid) return;
     try {
       // 1. First query standard Nav2 map server service /map_server/map
       var client = ServiceClient<nav_msgs_srv.GetMap, nav_msgs_srv.GetMapRequest,
@@ -814,11 +913,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         client.dispose();
       }
 
-      if (resp != null && mounted && (_grid == null || _isPlaceholderGrid)) {
+      if (resp != null && mounted) {
+        if (!force && _grid != null && !_isPlaceholderGrid) return;
         if (resp.map.info.width > 0 &&
             resp.map.info.height > 0 &&
             resp.map.data.isNotEmpty) {
-          _onGrid(resp.map);
+          await _onGrid(resp.map);
         }
       }
     } catch (e) {
@@ -1037,6 +1137,11 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   @override
   void didUpdateWidget(covariant OccupancyGridView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.mapName != oldWidget.mapName && widget.mapName != null) {
+      if (widget.mapName != _cachedMapName) {
+        clearAndReload(targetMapName: widget.mapName);
+      }
+    }
     if (widget.ros2 != oldWidget.ros2) {
       // ConnectionProvider.reconnect() (the app's "Retry" affordance) closes
       // the old Ros2 and swaps in a brand new instance — but this State
@@ -1262,6 +1367,11 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         _cachedGrid = grid;
         _cachedImage = image;
         _cachedIsDark = isDark;
+        if (widget.mapName != null) {
+          _cachedMapName = widget.mapName;
+        } else if (ActiveMapController.instance.activeMap != null) {
+          _cachedMapName = ActiveMapController.instance.activeMap;
+        }
       }
 
       setState(() {
@@ -1736,6 +1846,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
 
   @override
   void dispose() {
+    OccupancyGridView._activeInstances.remove(this);
+    ActiveMapController.instance.removeListener(_onActiveMapChanged);
+    _mapRetryTimer?.cancel();
     _mapSub?.unsubscribe();
     _poseSub?.unsubscribe();
     _dockSub?.unsubscribe();
@@ -1829,6 +1942,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             selectedRoadNodeId: widget.selectedRoadNodeId ?? _draggingRoadNodeId,
             selectedRoadEdgeId: widget.selectedRoadEdgeId,
             draftMarkerColor: widget.draftMarkerColor,
+            robotRadius: widget.robotRadius,
           ),
         ),
       );
@@ -2326,11 +2440,13 @@ class _OccupancyGridPainter extends CustomPainter {
     this.selectedRoadNodeId,
     this.selectedRoadEdgeId,
     this.draftMarkerColor,
+    this.robotRadius = GoalPoseValidator.robotRadiusMeters,
   });
 
   final ui.Image image;
   final nav_msgs.OccupancyGrid grid;
   final bool isDark;
+  final double robotRadius;
   final geometry_msgs.PoseWithCovarianceStamped? pose;
   final geometry_msgs.PoseStamped? dockPose;
   final ({double x, double y, double theta})? standoffPose;
@@ -2457,12 +2573,15 @@ class _OccupancyGridPainter extends CustomPainter {
       final center =
           _worldToPixel(grid, p.pose.pose.position.x, p.pose.pose.position.y);
       final yaw = _yawOf(p.pose.pose.orientation);
+      _drawRobotFootprint(canvas, center, yaw, grid.info.resolution);
       _drawRobotMarker(canvas, center, yaw, AppColors.primary,
           sizeScale: markerScale);
     }
 
     final draft = draftPixel;
     if (draft != null) {
+      _drawRobotFootprint(canvas, draft, draftYaw, grid.info.resolution,
+          color: draftMarkerColor ?? AppColors.accent);
       _drawPickerMarker(
           canvas, draft, draftYaw, draftMarkerColor ?? AppColors.accent,
           sizeScale: markerScale);
@@ -3380,6 +3499,57 @@ class _OccupancyGridPainter extends CustomPainter {
         travelled = dashEnd + gapLen;
       }
     }
+  }
+
+  /// Draws a circular boundary ring around the robot representing its true physical
+  /// chassis footprint (e.g. 30 cm diameter = 0.15m radius), calculated dynamically
+  /// from the occupancy grid's [resolution] (meters per pixel) in both SLAM and Navigation modes.
+  void _drawRobotFootprint(
+    Canvas canvas,
+    Offset center,
+    double yaw,
+    double resolution, {
+    Color? color,
+  }) {
+    if (resolution <= 0) return;
+    final radiusPx = robotRadius / resolution;
+    if (radiusPx <= 0) return;
+
+    final baseColor = color ?? AppColors.primary;
+
+    // 1. Semi-transparent body fill representing physical robot footprint area
+    final fillPaint = Paint()
+      ..color = baseColor.withValues(alpha: 0.12)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radiusPx, fillPaint);
+
+    // 2. High-contrast physical perimeter boundary ring
+    final strokeW = (1.5 * markerScale).clamp(0.8, 3.2);
+    final strokePaint = Paint()
+      ..color = baseColor.withValues(alpha: 0.88)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW;
+    canvas.drawCircle(center, radiusPx, strokePaint);
+
+    // 3. Crisp white halo ring for visibility over dark/light map backgrounds
+    final haloPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.35)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW * 0.6;
+    canvas.drawCircle(center, radiusPx + strokeW * 0.75, haloPaint);
+
+    // 4. Forward orientation tick on the physical chassis perimeter
+    final tickLen = 4.0 * markerScale;
+    final cYaw = cos(yaw);
+    final sYaw = sin(yaw);
+    final tickStart = center + Offset((radiusPx - tickLen) * cYaw, -(radiusPx - tickLen) * sYaw);
+    final tickEnd = center + Offset((radiusPx + tickLen) * cYaw, -(radiusPx + tickLen) * sYaw);
+    final tickPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW * 1.4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(tickStart, tickEnd, tickPaint);
   }
 
   /// A dot-plus-direction-cone marker — the same visual language a phone's

@@ -11,6 +11,7 @@ import 'package:std_msgs/msg.dart' as std_msgs;
 import '../../providers/connection_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
 import '../../providers/setup_flow_controller.dart';
+import '../../services/active_map_controller.dart';
 import '../../services/gamepad_service.dart';
 import '../../services/map_layers_controller.dart';
 import '../../services/mode_transition_tracker.dart';
@@ -565,7 +566,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
 
       await api.finishMapping(name, overwrite: overwrite);
       try {
-        await api.activateMap(name);
+        await ActiveMapController.instance.switchMap(api, name);
       } catch (_) {}
       try {
         await api.setDockPose(x: dp.x, y: dp.y, theta: dockAngle, map: name);

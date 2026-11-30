@@ -1231,6 +1231,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                   builder: (context, visibleLayers, _) =>
                                       OccupancyGridView(
                                     ros2: widget.ros2,
+                                    mapName: widget.mapName,
                                     interactive: widget.interactive,
                                     isMapping: isCurrentlyMapping,
                                     showDock: visibleLayers

@@ -9,6 +9,7 @@ import 'package:ros2_api/ros2_api.dart';
 
 import '../../providers/connection_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
+import '../../services/active_map_controller.dart';
 import '../../services/dock_pose_controller.dart';
 import '../../services/locations_controller.dart';
 import '../../services/map_layers_controller.dart';
@@ -102,6 +103,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
       );
     });
     DockPoseController.instance.addListener(_onDockPoseChanged);
+    ActiveMapController.instance.addListener(_onActiveMapChanged);
     _pollNavigationStatus();
     _navStatusTimer = Timer.periodic(
         const Duration(seconds: 3), (_) => _pollNavigationStatus());
@@ -137,9 +139,16 @@ class _TeleopScreenState extends State<TeleopScreen> {
   @override
   void dispose() {
     DockPoseController.instance.removeListener(_onDockPoseChanged);
+    ActiveMapController.instance.removeListener(_onActiveMapChanged);
     _navStatusTimer?.cancel();
     _cmdVelPub?.shutdown();
     super.dispose();
+  }
+
+  void _onActiveMapChanged() {
+    if (!mounted) return;
+    _loadZonesAndLocations();
+    setState(() {});
   }
 
   Future<void> _pollNavigationStatus() async {
@@ -1217,6 +1226,7 @@ class _LiveMapSection extends StatelessWidget {
                       ]),
                       builder: (context, _) => OccupancyGridView(
                         ros2: ros2!,
+                        mapName: ActiveMapController.instance.activeMap,
                         interactive: true,
                         showRobot: true,
                         showDock: visibleLayers.contains(MapLayer.dock),

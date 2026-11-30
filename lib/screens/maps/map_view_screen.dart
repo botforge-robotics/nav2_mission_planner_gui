@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../models/map_zone.dart';
 import '../../providers/connection_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
+import '../../services/active_map_controller.dart';
 import '../../services/dock_pose_controller.dart';
 import '../../services/locations_controller.dart';
 import '../../services/map_layers_controller.dart';
@@ -104,6 +105,20 @@ class _MapViewScreenState extends State<MapViewScreen> {
     ZonesController.instance.addListener(_onSharedStateChanged);
     RoadNetworkController.instance.addListener(_onSharedStateChanged);
     DockPoseController.instance.addListener(_onDockPoseChanged);
+    ActiveMapController.instance.addListener(_onActiveMapChanged);
+    _activeMapName = ActiveMapController.instance.activeMap;
+  }
+
+  void _onActiveMapChanged() {
+    if (!mounted) return;
+    final map = ActiveMapController.instance.activeMap;
+    if (map != null && map != _activeMapName) {
+      setState(() => _activeMapName = map);
+      final api = _apiFor(context.read<ConnectionProvider>().robot?.ip);
+      if (api != null) {
+        _loadActiveMapAndZones(api);
+      }
+    }
   }
 
   void _onSharedStateChanged() {
@@ -159,6 +174,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
     ZonesController.instance.removeListener(_onSharedStateChanged);
     RoadNetworkController.instance.removeListener(_onSharedStateChanged);
     DockPoseController.instance.removeListener(_onDockPoseChanged);
+    ActiveMapController.instance.removeListener(_onActiveMapChanged);
     _transformController.dispose();
     super.dispose();
   }
@@ -1494,6 +1510,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                   color: colors.background,
                                   child: OccupancyGridView(
                                     ros2: ros2,
+                                    mapName: _activeMapName,
                                     interactive: true,
                                     showDock:
                                         visibleLayers.contains(MapLayer.dock),
@@ -1833,6 +1850,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                             color: colors.background,
                             child: OccupancyGridView(
                               ros2: ros2,
+                              mapName: _activeMapName,
                               interactive: true,
                               showDock: visibleLayers.contains(MapLayer.dock),
                               showPath: visibleLayers.contains(MapLayer.path),

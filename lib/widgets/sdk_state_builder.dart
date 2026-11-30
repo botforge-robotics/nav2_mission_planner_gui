@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
 import '../providers/robot_telemetry_provider.dart';
+import '../services/active_map_controller.dart';
+import '../services/sdk_api_service.dart';
 import '../services/sdk_state_service.dart';
 
 /// Wraps [SdkStateService]'s poll in a builder that creates the underlying
@@ -61,6 +63,9 @@ class _SdkStateBuilderState extends State<SdkStateBuilder> {
         final state = snapshot.data ?? SdkState.unknown;
         if (snapshot.hasData && snapshot.data != null) {
           final s = snapshot.data!;
+          if (s.mapName != null && s.mapName!.isNotEmpty) {
+            ActiveMapController.instance.syncFromSdkState(s.mapName, api: SdkApiService(_ip));
+          }
           if (s.cpuLoadPct != null || s.cpuTempC != null || s.batteryTempC != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) {
