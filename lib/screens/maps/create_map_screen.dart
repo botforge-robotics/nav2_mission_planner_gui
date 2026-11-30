@@ -99,7 +99,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
 
   final FocusNode _keyboardFocusNode = FocusNode();
   bool _cockpitCollapsed = false;
-  double _selectedSpeed = 0.20;
+  double _selectedSpeed = 0.25;
 
   SdkApiService? _api;
 

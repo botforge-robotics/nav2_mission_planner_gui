@@ -87,9 +87,9 @@ class GamepadService extends ChangeNotifier {
   // Settings / Calibration
   double _deadzone = 0.10; // 10% deadband
   double _normalLinearSpeed = 0.10; // m/s
-  double _turboLinearSpeed = 0.35; // m/s
-  double _normalAngularSpeed = 0.45; // rad/s
-  double _turboAngularSpeed = 0.75; // rad/s
+  double _turboLinearSpeed = 0.25; // m/s
+  double _normalAngularSpeed = 0.35; // rad/s
+  double _turboAngularSpeed = 0.50; // rad/s
   bool _invertLinear = false;
   bool _requireDeadman = true;
   bool _wasMoving = false;
@@ -852,9 +852,9 @@ class GamepadService extends ChangeNotifier {
   void resetToDefaults() {
     _deadzone = 0.10;
     _normalLinearSpeed = 0.10;
-    _turboLinearSpeed = 0.35;
-    _normalAngularSpeed = 0.45;
-    _turboAngularSpeed = 0.75;
+    _turboLinearSpeed = 0.25;
+    _normalAngularSpeed = 0.35;
+    _turboAngularSpeed = 0.50;
     _invertLinear = false;
     _requireDeadman = true;
 
@@ -899,9 +899,9 @@ class GamepadService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _deadzone = prefs.getDouble('gamepad_deadzone') ?? 0.10;
     _normalLinearSpeed = prefs.getDouble('gamepad_normal_lin') ?? 0.10;
-    _turboLinearSpeed = prefs.getDouble('gamepad_turbo_lin') ?? 0.35;
-    _normalAngularSpeed = prefs.getDouble('gamepad_normal_ang') ?? 0.45;
-    _turboAngularSpeed = prefs.getDouble('gamepad_turbo_ang') ?? 0.75;
+    _turboLinearSpeed = prefs.getDouble('gamepad_turbo_lin') ?? 0.25;
+    _normalAngularSpeed = prefs.getDouble('gamepad_normal_ang') ?? 0.35;
+    _turboAngularSpeed = prefs.getDouble('gamepad_turbo_ang') ?? 0.50;
     _invertLinear = prefs.getBool('gamepad_invert_lin') ?? false;
     _requireDeadman = prefs.getBool('gamepad_require_deadman') ?? true;
 

@@ -46,11 +46,11 @@ class DrivePad extends StatefulWidget {
   /// Turning speed for dedicated rotate-in-place buttons (rad/s).
   final double rotateAngular;
 
-  /// Reduced default speeds for smooth, controlled indoor teleoperation:
-  /// - Linear: 0.22 m/s (down from 0.35 m/s)
-  /// - Angular (joystick): 0.50 rad/s (~28.6 deg/s, down from 1.2 rad/s)
-  /// - In-place rotation buttons: 0.40 rad/s (~22.9 deg/s, down from 1.2 rad/s)
-  static const defaultMaxLinear = 0.22;
+  /// Default speeds for smooth, controlled indoor teleoperation:
+  /// - Linear: 0.25 m/s
+  /// - Angular (joystick): 0.50 rad/s (~28.6 deg/s)
+  /// - In-place rotation buttons: 0.40 rad/s (~22.9 deg/s)
+  static const defaultMaxLinear = 0.25;
   static const defaultMaxAngular = 0.50;
   static const defaultRotateAngular = 0.40;
 
