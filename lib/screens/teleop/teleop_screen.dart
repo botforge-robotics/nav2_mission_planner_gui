@@ -26,6 +26,7 @@ import '../../utils/action_feedback.dart';
 import '../../utils/localize_at_dock.dart';
 import '../../widgets/design/fade_in.dart';
 import '../../widgets/design/hud_chip.dart';
+import '../../widgets/map/compass_hud.dart';
 import '../../widgets/map/not_localized_banner.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
 import '../../widgets/map/goal_pose_validator.dart';
@@ -1351,6 +1352,18 @@ class _LiveMapSection extends StatelessWidget {
                       text: telemetry.linearSpeedMps != null
                           ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
                           : '— m/s',
+                    ),
+                  ),
+
+                // Bottom-Right: Live Magnetic Compass Rose HUD
+                if (!goalSelectorActive)
+                  Positioned(
+                    right: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: CompassHud(
+                      compassHeadingRad: telemetry.compassHeadingRad,
+                      bearingDeg: telemetry.compassBearingDeg,
+                      cardinal: telemetry.compassCardinal,
                     ),
                   ),
 
