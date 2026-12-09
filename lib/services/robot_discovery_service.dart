@@ -123,8 +123,18 @@ class RobotDiscoveryService {
         return;
       }
       final hosts = <String>[];
+      final seen = <String>{};
+      void addHost(String ip) {
+        if (seen.add(ip)) hosts.add(ip);
+      }
+
+      // Fast-path known direct-cable (10.42.1.1) and AP hotspot (10.42.0.1) IPs first
+      addHost('10.42.1.1');
+      addHost('10.42.0.1');
       for (final prefix in prefixes) {
-        hosts.addAll(List.generate(254, (i) => '$prefix.${i + 1}'));
+        for (int i = 1; i <= 254; i++) {
+          addHost('$prefix.$i');
+        }
       }
       var nextIndex = 0;
 
