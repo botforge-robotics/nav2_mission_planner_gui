@@ -1539,7 +1539,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         child,
         Positioned(
           right: 10,
-          bottom: 10,
+          top: 10,
           child: IgnorePointer(
             child: LayoutBuilder(
               builder: (context, _) {
