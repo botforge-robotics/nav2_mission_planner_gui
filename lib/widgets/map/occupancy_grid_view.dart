@@ -2078,6 +2078,10 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             selectedRoadEdgeId: widget.selectedRoadEdgeId,
             draftMarkerColor: widget.draftMarkerColor,
             robotRadius: widget.robotRadius,
+            canvasRotationRad: -(widget.isMapping
+                    ? (widget.slamAnchorYawRad ?? 0.0)
+                    : 0.0) +
+                _viewRotationRad,
           ),
         ),
       );
@@ -2613,12 +2617,27 @@ class _OccupancyGridPainter extends CustomPainter {
     this.selectedRoadEdgeId,
     this.draftMarkerColor,
     this.robotRadius = GoalPoseValidator.robotRadiusMeters,
+    this.canvasRotationRad = 0.0,
   });
 
   final ui.Image image;
   final nav_msgs.OccupancyGrid grid;
   final bool isDark;
   final double robotRadius;
+  final double canvasRotationRad;
+
+  void _paintUpright(Canvas canvas, Offset pivot, VoidCallback draw) {
+    if (canvasRotationRad.abs() > 1e-6) {
+      canvas.save();
+      canvas.translate(pivot.dx, pivot.dy);
+      canvas.rotate(-canvasRotationRad);
+      canvas.translate(-pivot.dx, -pivot.dy);
+      draw();
+      canvas.restore();
+    } else {
+      draw();
+    }
+  }
   final geometry_msgs.PoseWithCovarianceStamped? pose;
   final geometry_msgs.PoseStamped? dockPose;
   final ({double x, double y, double theta})? standoffPose;
@@ -2752,7 +2771,7 @@ class _OccupancyGridPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6 * markerScale,
         );
-        final labelPx = relToPx(-0.35, 0.70);
+        final labelCenter = relToPx(0.125, 0.0);
         final tp = TextPainter(
           text: TextSpan(
             text: 'DOCK ZONE',
@@ -2765,11 +2784,12 @@ class _OccupancyGridPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        canvas.save();
-        canvas.translate(labelPx.dx, labelPx.dy);
-        canvas.rotate(-dockHeading);
-        tp.paint(canvas, Offset(2 * markerScale, -tp.height - 2 * markerScale));
-        canvas.restore();
+        _paintUpright(canvas, labelCenter, () {
+          tp.paint(
+            canvas,
+            labelCenter - Offset(tp.width / 2, tp.height / 2),
+          );
+        });
       }
 
       // Connecting guide line
@@ -3148,38 +3168,40 @@ class _OccupancyGridPainter extends CustomPainter {
         ..style = PaintingStyle.fill;
       canvas.drawCircle(pos, radius, innerPaint);
 
-      // Node ID
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '${node.id}',
-          style: TextStyle(
-            color: isDark ? Colors.white : Colors.black87,
-            fontSize: (radius * 1.05).clamp(6.0, 14.0),
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
-
-      // Node label
-      if (node.name.isNotEmpty && node.name != 'Node ${node.id}') {
-        final labelTp = TextPainter(
+      _paintUpright(canvas, pos, () {
+        // Node ID
+        final tp = TextPainter(
           text: TextSpan(
-            text: node.name,
+            text: '${node.id}',
             style: TextStyle(
               color: isDark ? Colors.white : Colors.black87,
-              fontSize: (9.5 * markerScale).clamp(8.0, 13.0),
-              fontWeight: isNodeSelected ? FontWeight.w700 : FontWeight.w500,
-              backgroundColor: isDark
-                  ? Colors.black.withValues(alpha: 0.65)
-                  : Colors.white.withValues(alpha: 0.8),
+              fontSize: (radius * 1.05).clamp(6.0, 14.0),
+              fontWeight: FontWeight.bold,
             ),
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        labelTp.paint(canvas, Offset(pos.dx - labelTp.width / 2, pos.dy + radius + 3.0 * markerScale));
-      }
+        tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+
+        // Node label
+        if (node.name.isNotEmpty && node.name != 'Node ${node.id}') {
+          final labelTp = TextPainter(
+            text: TextSpan(
+              text: node.name,
+              style: TextStyle(
+                color: isDark ? Colors.white : Colors.black87,
+                fontSize: (9.5 * markerScale).clamp(8.0, 13.0),
+                fontWeight: isNodeSelected ? FontWeight.w700 : FontWeight.w500,
+                backgroundColor: isDark
+                    ? Colors.black.withValues(alpha: 0.65)
+                    : Colors.white.withValues(alpha: 0.8),
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          labelTp.paint(canvas, Offset(pos.dx - labelTp.width / 2, pos.dy + radius + 3.0 * markerScale));
+        }
+      });
     }
   }
 
@@ -3435,7 +3457,7 @@ class _OccupancyGridPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6 * markerScale,
         );
-        final labelPx = relToPx(-0.35, 0.70);
+        final labelCenter = relToPx(0.125, 0.0);
         final tp = TextPainter(
           text: TextSpan(
             text: 'DOCK ZONE',
@@ -3448,11 +3470,12 @@ class _OccupancyGridPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        canvas.save();
-        canvas.translate(labelPx.dx, labelPx.dy);
-        canvas.rotate(-dockHeading);
-        tp.paint(canvas, Offset(2 * markerScale, -tp.height - 2 * markerScale));
-        canvas.restore();
+        _paintUpright(canvas, labelCenter, () {
+          tp.paint(
+            canvas,
+            labelCenter - Offset(tp.width / 2, tp.height / 2),
+          );
+        });
       }
 
       // Connecting guide line
@@ -4038,31 +4061,33 @@ class _OccupancyGridPainter extends CustomPainter {
   /// of holding a constant on-screen size like the robot marker already did.
   void _drawPin(Canvas canvas, Offset center, Color color, IconData icon,
       {double sizeScale = 1.0}) {
-    final radius = 12 * sizeScale;
-    canvas.drawCircle(center, radius, Paint()..color = color);
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-    final textPainter = TextPainter(textDirection: TextDirection.ltr)
-      ..text = TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(
-          fontSize: radius * 1.15,
-          fontFamily: icon.fontFamily,
-          package: icon.fontPackage,
-          color: Colors.white,
-        ),
-      )
-      ..layout();
-    textPainter.paint(
-      canvas,
-      center - Offset(textPainter.width / 2, textPainter.height / 2),
-    );
+    _paintUpright(canvas, center, () {
+      final radius = 12 * sizeScale;
+      canvas.drawCircle(center, radius, Paint()..color = color);
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      final textPainter = TextPainter(textDirection: TextDirection.ltr)
+        ..text = TextSpan(
+          text: String.fromCharCode(icon.codePoint),
+          style: TextStyle(
+            fontSize: radius * 1.15,
+            fontFamily: icon.fontFamily,
+            package: icon.fontPackage,
+            color: Colors.white,
+          ),
+        )
+        ..layout();
+      textPainter.paint(
+        canvas,
+        center - Offset(textPainter.width / 2, textPainter.height / 2),
+      );
+    });
   }
 
   /// A small pill label centered above a location pin's icon, so a saved
@@ -4097,7 +4122,8 @@ class _OccupancyGridPainter extends CustomPainter {
     final pillHeight = textPainter.height + paddingV * 2 * sizeScale;
     final pillCenter =
         Offset(pinCenter.dx, pinCenter.dy - radius - gap - pillHeight / 2);
-    final pillRect = RRect.fromRectAndRadius(
+    _paintUpright(canvas, pinCenter, () {
+      final pillRect = RRect.fromRectAndRadius(
       Rect.fromCenter(center: pillCenter, width: pillWidth, height: pillHeight),
       Radius.circular(pillHeight / 2),
     );
@@ -4120,11 +4146,13 @@ class _OccupancyGridPainter extends CustomPainter {
       canvas,
       pillCenter - Offset(textPainter.width / 2, textPainter.height / 2),
     );
+    });
   }
 
   @override
   bool shouldRepaint(covariant _OccupancyGridPainter oldDelegate) =>
       oldDelegate.image != image ||
+      oldDelegate.canvasRotationRad != canvasRotationRad ||
       oldDelegate.pose != pose ||
       oldDelegate.dockPose != dockPose ||
       oldDelegate.standoffPose != standoffPose ||
