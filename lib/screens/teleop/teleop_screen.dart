@@ -1286,11 +1286,6 @@ class _LiveMapSection extends StatelessWidget {
                         mapName: ActiveMapController.instance.activeMap,
                         interactive: true,
                         showRobot: true,
-                        newsCompassAlignment: Alignment.bottomRight,
-                        newsCompassMargin: const EdgeInsets.only(
-                          right: AppSpacing.sm,
-                          bottom: 64,
-                        ),
                         showDock: visibleLayers.contains(MapLayer.dock),
                         showPath: visibleLayers.contains(MapLayer.path),
                         showLaserScan:
@@ -1336,15 +1331,76 @@ class _LiveMapSection extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Top-Left: Position or Not Localized Banner
+                // Top-Left: Position + Save Location + Live Compass HUD (or Not Localized Banner)
                 if (telemetry.localized)
                   Positioned(
                     left: AppSpacing.sm,
                     top: AppSpacing.sm,
-                    child: HudChip(
-                      text: 'x: ${telemetry.poseX!.toStringAsFixed(2)}  '
-                          'y: ${telemetry.poseY!.toStringAsFixed(2)}  '
-                          'θ: ${(telemetry.poseTheta ?? 0).toStringAsFixed(2)} rad',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            HudChip(
+                              text: 'x: ${telemetry.poseX!.toStringAsFixed(2)}  '
+                                  'y: ${telemetry.poseY!.toStringAsFixed(2)}  '
+                                  'θ: ${(telemetry.poseTheta ?? 0).toStringAsFixed(2)} rad',
+                            ),
+                            if (api != null && !goalSelectorActive) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              Material(
+                                color: colors.surface.withValues(alpha: 0.90),
+                                borderRadius: BorderRadius.circular(999),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () => _promptSaveCurrentLocation(context, api!),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: colors.primary.withValues(alpha: 0.6),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.add_location_alt_rounded,
+                                          size: 14,
+                                          color: colors.primary,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          'Save Location',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: colors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (!goalSelectorActive) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          CompassHud(
+                            compassHeadingRad: telemetry.compassHeadingRad,
+                            bearingDeg: telemetry.compassBearingDeg,
+                            cardinal: telemetry.compassCardinal,
+                          ),
+                        ],
+                      ],
                     ),
                   )
                 else if (api != null)
@@ -1404,74 +1460,15 @@ class _LiveMapSection extends StatelessWidget {
                     ),
                   ),
 
-                // Bottom-Left: Speed HUD + Save Current Location button
+                // Bottom-Left: Speed HUD
                 if (!goalSelectorActive)
                   Positioned(
                     left: AppSpacing.sm,
                     bottom: AppSpacing.sm,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        HudChip(
-                          text: telemetry.linearSpeedMps != null
-                              ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
-                              : '— m/s',
-                        ),
-                        if (api != null) ...[
-                          const SizedBox(width: AppSpacing.xs),
-                          Material(
-                            color: colors.surface.withValues(alpha: 0.90),
-                            borderRadius: BorderRadius.circular(999),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () => _promptSaveCurrentLocation(context, api!),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
-                                ),
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color: colors.primary.withValues(alpha: 0.6),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.add_location_alt_rounded,
-                                      size: 14,
-                                      color: colors.primary,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      'Save Location',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: colors.textPrimary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-
-                // Bottom-Right: Live Magnetic Compass Rose HUD
-                if (!goalSelectorActive)
-                  Positioned(
-                    right: AppSpacing.sm,
-                    bottom: AppSpacing.sm,
-                    child: CompassHud(
-                      compassHeadingRad: telemetry.compassHeadingRad,
-                      bearingDeg: telemetry.compassBearingDeg,
-                      cardinal: telemetry.compassCardinal,
+                    child: HudChip(
+                      text: telemetry.linearSpeedMps != null
+                          ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
+                          : '— m/s',
                     ),
                   ),
 
