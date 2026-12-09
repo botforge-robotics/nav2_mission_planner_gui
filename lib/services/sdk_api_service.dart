@@ -931,9 +931,21 @@ class SdkApiService {
     int days = 15,
     String severity = 'all',
     int limit = 500,
+    int? page,
+    int? offset,
   }) =>
-      _send('GET', '/api/v1/logs?days=$days&severity=$severity&limit=$limit',
-          timeout: const Duration(seconds: 12));
+      _send(
+        'GET',
+        '/api/v1/logs',
+        query: {
+          'days': '$days',
+          'severity': severity,
+          'limit': '$limit',
+          if (page != null) 'page': '$page',
+          if (offset != null) 'offset': '$offset',
+        },
+        timeout: const Duration(seconds: 12),
+      );
 
   Future<Map<String, dynamic>> cleanErrorLogs({int? olderThanDays}) => _send(
         'POST',

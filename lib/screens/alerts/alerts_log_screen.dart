@@ -29,6 +29,8 @@ class AlertsLogScreen extends StatefulWidget {
 
 class _AlertsLogScreenState extends State<AlertsLogScreen> {
   AlertSeverityFilter _selectedFilter = AlertSeverityFilter.all;
+  int _currentPage = 1;
+  int _pageSize = 25;
 
   @override
   void initState() {
@@ -106,6 +108,12 @@ class _AlertsLogScreenState extends State<AlertsLogScreen> {
         events.where((e) => e.severity == SdkEventSeverity.warning).length;
     final infoCount =
         events.where((e) => e.severity == SdkEventSeverity.info).length;
+
+    final totalFiltered = filteredEvents.length;
+    final totalPages = (totalFiltered / _pageSize).ceil().clamp(1, 999999);
+    final safePage = _currentPage.clamp(1, totalPages);
+    final startIdx = (safePage - 1) * _pageSize;
+    final pagedEvents = filteredEvents.skip(startIdx).take(_pageSize).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -368,15 +376,109 @@ class _AlertsLogScreenState extends State<AlertsLogScreen> {
                           ),
                         ),
                       )
-                    else
-                      for (final e in filteredEvents)
+                    else ...[
+                      for (final e in pagedEvents)
                         FadeSlideIn(
                           offset: 6,
                           child: _EventTile(event: e),
                         ),
+                      const SizedBox(height: AppSpacing.md),
+                      _buildPaginationBar(
+                        context: context,
+                        safePage: safePage,
+                        totalPages: totalPages,
+                        totalItems: totalFiltered,
+                      ),
+                    ],
                   ],
                 ),
               ),
+      ),
+    );
+  }
+
+  Widget _buildPaginationBar({
+    required BuildContext context,
+    required int safePage,
+    required int totalPages,
+    required int totalItems,
+  }) {
+    final colors = AppColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: colors.border),
+      ),
+      child: Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.xs,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Page $safePage of $totalPages ($totalItems)',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              DropdownButton<int>(
+                value: _pageSize,
+                isDense: true,
+                underline: const SizedBox.shrink(),
+                style: TextStyle(fontSize: 12, color: colors.textPrimary),
+                items: const [15, 25, 50, 100]
+                    .map((n) => DropdownMenuItem<int>(
+                          value: n,
+                          child: Text('$n / page'),
+                        ))
+                    .toList(),
+                onChanged: (v) {
+                  if (v == null) return;
+                  setState(() {
+                    _pageSize = v;
+                    _currentPage = 1;
+                  });
+                },
+              ),
+            ],
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              OutlinedButton.icon(
+                onPressed: safePage > 1
+                    ? () => setState(() => _currentPage = safePage - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                label: const Text('Prev', style: TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              OutlinedButton.icon(
+                onPressed: safePage < totalPages
+                    ? () => setState(() => _currentPage = safePage + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                label: const Text('Next', style: TextStyle(fontSize: 12)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -390,7 +492,10 @@ class _AlertsLogScreenState extends State<AlertsLogScreen> {
     return ChoiceChip(
       label: Text(label),
       selected: isSelected,
-      onSelected: (_) => setState(() => _selectedFilter = filter),
+      onSelected: (_) => setState(() {
+        _selectedFilter = filter;
+        _currentPage = 1;
+      }),
       labelStyle: TextStyle(
         fontSize: 12,
         fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
