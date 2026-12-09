@@ -1533,17 +1533,62 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   /// [showRobot] specifically (not just "pose is null") so it never appears
   /// on views that never asked for a robot marker in the first place (e.g.
   /// Maps List's thumbnail, which passes showRobot: false).
+  Widget _withNewsCompass(Widget child) {
+    return Stack(
+      children: [
+        child,
+        Positioned(
+          right: 10,
+          bottom: 10,
+          child: IgnorePointer(
+            child: LayoutBuilder(
+              builder: (context, _) {
+                final colors = AppColors.of(context);
+                return Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: colors.surface.withValues(alpha: 0.86),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: colors.border.withValues(alpha: 0.8),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.16),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: CustomPaint(
+                    painter: _NewsArrowsPainter(
+                      northColor: colors.danger,
+                      axisColor: colors.textSecondary,
+                      labelColor: colors.textPrimary,
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _withLocalizationBadge(Widget child) {
+    final withCompass = _withNewsCompass(child);
     if (!widget.showRobot ||
         !widget.showLocalizationBadge ||
         widget.isMapping ||
         _effectivePose != null) {
-      return child;
+      return withCompass;
     }
     final colors = AppColors.of(context);
     return Stack(
       children: [
-        child,
+        withCompass,
         Positioned(
           left: AppSpacing.sm,
           top: AppSpacing.sm,
@@ -1986,7 +2031,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       return ColoredBox(
         color: colors.background,
         child: SizedBox.expand(
-        child: Stack(
+        child: _withNewsCompass(Stack(
           children: [
             // Wraps (rather than nests inside) InteractiveViewer so the tap
             // recognizer doesn't compete with its own pan/zoom recognizer —
@@ -2066,7 +2111,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
                 ),
               ),
           ],
-        ),
+        )),
       ));
     }
 
@@ -3928,4 +3973,75 @@ class _RenderReporter extends RenderProxyBox {
     onRenderBox(null);
     super.detach();
   }
+}
+
+class _NewsArrowsPainter extends CustomPainter {
+  const _NewsArrowsPainter({
+    required this.northColor,
+    required this.axisColor,
+    required this.labelColor,
+  });
+
+  final Color northColor;
+  final Color axisColor;
+  final Color labelColor;
+
+  void _drawArrow(Canvas canvas, Offset center, Offset dir, double len, Color color) {
+    final tip = center + dir * len;
+    final perp = Offset(-dir.dy, dir.dx);
+    final linePaint = Paint()
+      ..color = color
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(center, tip, linePaint);
+
+    final head = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(tip.dx - dir.dx * 4.5 + perp.dx * 3.0, tip.dy - dir.dy * 4.5 + perp.dy * 3.0)
+      ..lineTo(tip.dx - dir.dx * 4.5 - perp.dx * 3.0, tip.dy - dir.dy * 4.5 - perp.dy * 3.0)
+      ..close();
+    canvas.drawPath(head, Paint()..color = color);
+  }
+
+  void _drawLabel(Canvas canvas, String text, Offset pos, Color color) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: 8.5,
+          fontWeight: FontWeight.w800,
+          height: 1.0,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    const arrowLen = 13.0;
+    const labelDist = 20.5;
+
+    // ENU map orientation: North = Up (-Y), East = Right (+X), South = Down (+Y), West = Left (-X)
+    _drawArrow(canvas, c, const Offset(0, -1), arrowLen, northColor);
+    _drawArrow(canvas, c, const Offset(1, 0), arrowLen, axisColor);
+    _drawArrow(canvas, c, const Offset(0, 1), arrowLen, axisColor);
+    _drawArrow(canvas, c, const Offset(-1, 0), arrowLen, axisColor);
+
+    canvas.drawCircle(c, 2.2, Paint()..color = labelColor);
+
+    _drawLabel(canvas, 'N', c + const Offset(0, -labelDist), northColor);
+    _drawLabel(canvas, 'E', c + const Offset(labelDist, 0), labelColor);
+    _drawLabel(canvas, 'S', c + const Offset(0, labelDist), labelColor);
+    _drawLabel(canvas, 'W', c + const Offset(-labelDist, 0), labelColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NewsArrowsPainter old) =>
+      old.northColor != northColor ||
+      old.axisColor != axisColor ||
+      old.labelColor != labelColor;
 }
