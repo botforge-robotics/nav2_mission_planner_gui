@@ -131,6 +131,18 @@ class SdkApiService {
       _send('GET', '/api/v1/state/temperature');
   Future<Map<String, dynamic>> wifiStatus() =>
       _send('GET', '/api/v1/system/wifi/status');
+  Future<Map<String, dynamic>> wifiScan() =>
+      _send('GET', '/api/v1/system/wifi/scan');
+  Future<Map<String, dynamic>> wifiConnect({
+    required String ssid,
+    String password = '',
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/system/wifi/connect',
+        body: {'ssid': ssid, 'password': password},
+        timeout: const Duration(seconds: 35),
+      );
 
 
   /// Factory-resets the robot: wipes all saved maps, waypoints, missions,

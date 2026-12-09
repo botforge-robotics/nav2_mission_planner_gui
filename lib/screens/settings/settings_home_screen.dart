@@ -27,6 +27,7 @@ import '../../services/gamepad_service.dart';
 import 'help_about_screen.dart';
 import 'software_update_screen.dart';
 import 'tools_api_screen.dart';
+import 'wifi_settings_screen.dart';
 import '../setup/setup_power_screen.dart';
 import '../media/robot_media_screen.dart';
 
@@ -95,6 +96,13 @@ class _SettingsHomeScreenState extends State<SettingsHomeScreen> {
                 const SizedBox(height: AppSpacing.sm),
                 const ConnectionLinkSwitch(),
                 const SizedBox(height: AppSpacing.lg),
+                _SettingsTile(
+                  icon: Icons.wifi_rounded,
+                  title: 'Wi-Fi & Network',
+                  subtitle: 'Configure robot Wi-Fi and switch wired or wireless',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const WifiSettingsScreen())),
+                ),
                 _SettingsTile(
                   icon: Icons.tune_rounded,
                   title: 'Robot Settings & Power',
