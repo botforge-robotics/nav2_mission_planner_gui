@@ -17,55 +17,35 @@ class ImuCalibrationScreen extends StatefulWidget {
 }
 
 class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
-  String _selectedMode = 'full';
-  bool _autoRotateRobot = true;
   bool _loading = true;
   bool _submitting = false;
   String? _error;
   Map<String, dynamic>? _status;
   Timer? _pollTimer;
 
-  static const _modes = <({
-    String id,
+  static const _steps = <({
+    int index,
     String title,
-    String subtitle,
-    double defaultDuration,
+    String detail,
     IconData icon,
   })>[
     (
-      id: 'full',
-      title: 'Full Calibration (Recommended)',
-      subtitle: 'Gyro bias + flat level accel + 360° magnetometer ellipsoid fit',
-      defaultDuration: 30.0,
-      icon: Icons.auto_fix_high_rounded,
-    ),
-    (
-      id: 'mag',
-      title: 'Compass / Magnetometer Only',
-      subtitle: 'Hard-iron & soft-iron calibration for accurate floor orientation',
-      defaultDuration: 30.0,
-      icon: Icons.explore_rounded,
-    ),
-    (
-      id: 'gyro',
-      title: 'Gyroscope Zero-Rate Bias',
-      subtitle: 'Keep robot completely stationary for 5 seconds',
-      defaultDuration: 5.0,
+      index: 1,
+      title: 'Step 1: Gyroscope Zero-Rate Bias (~5s)',
+      detail: 'Keep the robot completely still on a flat surface. Retries automatically if motion is detected.',
       icon: Icons.rotate_right_rounded,
     ),
     (
-      id: 'accel_level',
-      title: 'Accelerometer Level',
-      subtitle: 'Place robot on flat ground and keep still for 5 seconds',
-      defaultDuration: 5.0,
+      index: 2,
+      title: 'Step 2: Accelerometer Level (~5s)',
+      detail: 'Keep the robot level and stationary to calibrate the gravity vector (9.81 m/s²).',
       icon: Icons.horizontal_rule_rounded,
     ),
     (
-      id: 'accel_6pos',
-      title: 'Accelerometer 6-Position (Industrial)',
-      subtitle: 'Guided 6-face tumble (+Z, -Z, +X, -X, +Y, -Y) bias & scale fit',
-      defaultDuration: 4.0,
-      icon: Icons.view_in_ar_rounded,
+      index: 3,
+      title: 'Step 3: Compass 360° Sweep (~15–35s)',
+      detail: 'Ensure ~1 m clear space around the robot. It will gently rotate 360° to calibrate hard/soft-iron magnetic distortion.',
+      icon: Icons.explore_rounded,
     ),
   ];
 
@@ -106,8 +86,7 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
         _loading = false;
         _error = null;
       });
-      final active = st['active'] == true;
-      if (active) {
+      if (st['active'] == true) {
         _ensurePolling();
       } else {
         _pollTimer?.cancel();
@@ -123,7 +102,7 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
 
   void _ensurePolling() {
     if (_pollTimer?.isActive == true) return;
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 450), (_) {
       _refreshStatus();
     });
   }
@@ -131,19 +110,12 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
   Future<void> _startCalibration() async {
     final sdk = _sdk();
     if (sdk == null) return;
-    final modeCfg = _modes.firstWhere((m) => m.id == _selectedMode);
     setState(() {
       _submitting = true;
       _error = null;
     });
     try {
-      final st = await sdk.startImuCalibration(
-        mode: _selectedMode,
-        durationSec: modeCfg.defaultDuration,
-        autoRotateRobot: _selectedMode == 'mag' || _selectedMode == 'full'
-            ? _autoRotateRobot
-            : false,
-      );
+      final st = await sdk.startImuCalibration();
       if (!mounted) return;
       setState(() {
         _status = st;
@@ -177,12 +149,15 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
     final colors = AppColors.of(context);
     final telemetry = context.watch<RobotTelemetryProvider?>();
     final active = _status?['active'] == true;
-    final progressPct = (_status?['progress_pct'] as num?)?.toDouble() ?? 0.0;
     final stage = (_status?['stage'] as String?) ?? 'idle';
+    final stepIndex = (_status?['step_index'] as num?)?.toInt() ?? 0;
+    final progressPct = (_status?['progress_pct'] as num?)?.toDouble() ?? 0.0;
     final instruction = (_status?['instruction'] as String?) ?? '';
     final samples = (_status?['samples_collected'] as num?)?.toInt() ?? 0;
     final result = _status?['result'] as Map<String, dynamic>?;
     final saved = _status?['saved_calibration'] as Map<String, dynamic>?;
+
+    final isComplete = !active && stage == 'complete';
 
     return Scaffold(
       appBar: AppBar(
@@ -200,7 +175,7 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
           : ListView(
               padding: const EdgeInsets.all(AppSpacing.lg),
               children: [
-                // Live Compass & Sensor Banner
+                // Live Compass & Saved Calibration Banner
                 Container(
                   padding: const EdgeInsets.all(AppSpacing.md),
                   decoration: BoxDecoration(
@@ -230,8 +205,8 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                             const SizedBox(height: 4),
                             Text(
                               saved != null
-                                  ? 'Saved calibration loaded from ${saved['path'] ?? 'disk'}'
-                                  : 'No saved calibration file yet — run calibration below',
+                                  ? 'Calibration active (${saved['path'] ?? 'saved'})'
+                                  : 'Not calibrated yet — follow the 3-step procedure below',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: colors.textSecondary,
@@ -261,8 +236,8 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                   const SizedBox(height: AppSpacing.md),
                 ],
 
-                // Active Progress Card
-                if (active || stage == 'complete' || stage == 'failed') ...[
+                // Live Closed-Loop Guidance Banner when running or finished
+                if (active || isComplete || stage == 'failed') ...[
                   Container(
                     padding: const EdgeInsets.all(AppSpacing.md),
                     decoration: BoxDecoration(
@@ -271,7 +246,8 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                       border: Border.all(
                         color: active
                             ? colors.primary
-                            : (stage == 'complete' ? colors.success : colors.danger),
+                            : (isComplete ? colors.success : colors.danger),
+                        width: 1.5,
                       ),
                     ),
                     child: Column(
@@ -281,14 +257,20 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              'Stage: $stage',
+                              active
+                                  ? 'Calibrating (Step $stepIndex of 3)'
+                                  : (isComplete
+                                      ? 'Calibration Complete'
+                                      : 'Calibration Failed'),
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
-                                color: colors.textPrimary,
+                                color: active
+                                    ? colors.primary
+                                    : (isComplete ? colors.success : colors.danger),
                               ),
                             ),
                             Text(
-                              '${progressPct.toStringAsFixed(0)}% ($samples samples)',
+                              '${progressPct.toStringAsFixed(0)}% • $samples samples',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: colors.textSecondary,
@@ -301,22 +283,24 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                           value: (progressPct / 100.0).clamp(0.0, 1.0),
                         ),
                         if (instruction.isNotEmpty) ...[
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 10),
                           Text(
                             instruction,
                             style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
                               color: colors.textPrimary,
                             ),
                           ),
                         ],
-                        if (result != null && result['quality_score'] != null) ...[
+                        if (isComplete &&
+                            result != null &&
+                            result['quality_score'] != null) ...[
                           const SizedBox(height: 8),
                           Text(
                             'Quality Score: ${((result['quality_score'] as num) * 100).toStringAsFixed(1)}%',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               fontWeight: FontWeight.w700,
                               color: colors.success,
                             ),
@@ -328,9 +312,9 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                   const SizedBox(height: AppSpacing.md),
                 ],
 
-                // Mode Selection
+                // 3-Step Procedure & Live Stepper Checklist
                 Text(
-                  'CALIBRATION PROCEDURE',
+                  active ? 'LIVE CALIBRATION PROGRESS' : 'CALIBRATION PROCEDURE',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -339,55 +323,62 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
-                ..._modes.map((m) {
-                  final selected = _selectedMode == m.id;
+                ..._steps.map((s) {
+                  final done = isComplete || (active && stepIndex > s.index);
+                  final current = active && stepIndex == s.index;
                   return Card(
                     margin: const EdgeInsets.only(bottom: AppSpacing.sm),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                       side: BorderSide(
-                        color: selected ? colors.primary : colors.border,
-                        width: selected ? 1.6 : 1.0,
+                        color: current
+                            ? colors.primary
+                            : (done ? colors.success : colors.border),
+                        width: current ? 1.6 : 1.0,
                       ),
                     ),
                     child: ListTile(
-                      leading: Icon(
-                        m.icon,
-                        color: selected ? colors.primary : colors.textSecondary,
+                      leading: current
+                          ? SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: colors.primary,
+                              ),
+                            )
+                          : Icon(
+                              done ? Icons.check_circle_rounded : s.icon,
+                              color: done ? colors.success : colors.textSecondary,
+                            ),
+                      title: Text(
+                        s.title,
+                        style: TextStyle(
+                          fontWeight: current ? FontWeight.w700 : FontWeight.w600,
+                        ),
                       ),
-                      title: Text(m.title),
-                      subtitle: Text(m.subtitle, style: const TextStyle(fontSize: 12)),
-                      trailing: selected
-                          ? Icon(Icons.check_circle_rounded, color: colors.primary)
-                          : null,
-                      onTap: active
-                          ? null
-                          : () => setState(() => _selectedMode = m.id),
+                      subtitle: Text(
+                        s.detail,
+                        style: const TextStyle(fontSize: 12),
+                      ),
                     ),
                   );
                 }),
-
-                if (_selectedMode == 'mag' || _selectedMode == 'full')
-                  SwitchListTile(
-                    title: const Text('Auto-rotate robot in place'),
-                    subtitle: const Text(
-                      'Robot spins gently for 30s to capture 360° magnetic field (disable for manual 3D figure-8)',
-                    ),
-                    value: _autoRotateRobot,
-                    onChanged: active
-                        ? null
-                        : (v) => setState(() => _autoRotateRobot = v),
-                  ),
 
                 const SizedBox(height: AppSpacing.md),
                 Row(
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: (active || _submitting) ? null : _startCalibration,
+                        onPressed:
+                            (active || _submitting) ? null : _startCalibration,
                         icon: const Icon(Icons.play_arrow_rounded),
                         label: Text(
-                          active ? 'Calibration Running...' : 'Start Calibration',
+                          active
+                              ? 'Calibration In Progress...'
+                              : (isComplete
+                                  ? 'Run IMU Calibration Again'
+                                  : 'Start IMU Calibration'),
                         ),
                       ),
                     ),
