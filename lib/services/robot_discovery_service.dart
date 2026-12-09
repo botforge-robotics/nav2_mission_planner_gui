@@ -118,17 +118,14 @@ class RobotDiscoveryService {
       final prefixes = subnetPrefix != null
           ? [subnetPrefix]
           : await allSubnetPrefixes();
-      if (prefixes.isEmpty) {
-        await controller.close();
-        return;
-      }
       final hosts = <String>[];
       final seen = <String>{};
       void addHost(String ip) {
         if (seen.add(ip)) hosts.add(ip);
       }
 
-      // Fast-path known direct-cable (10.42.1.1) and AP hotspot (10.42.0.1) IPs first
+      // Fast-path known direct-cable (10.42.1.1) and AP hotspot (10.42.0.1) IPs first,
+      // even when no Wi-Fi/router subnet prefix is detected.
       addHost('10.42.1.1');
       addHost('10.42.0.1');
       for (final prefix in prefixes) {

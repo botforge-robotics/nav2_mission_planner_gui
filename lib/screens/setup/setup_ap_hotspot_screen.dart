@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/setup_flow_controller.dart';
 import '../../services/provisioning_service.dart';
+import '../../services/robot_discovery_service.dart';
 import '../../services/wifi_join_service.dart';
 import '../../theme/app_theme.dart';
 import 'setup_robot_screen.dart';
@@ -58,6 +61,8 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
 
   bool _obscurePassword = true;
   ProvisioningStatus? _lastStatus;
+  DiscoveredRobot? _wiredRobot;
+  Timer? _wiredProbeTimer;
 
   @override
   void initState() {
@@ -65,6 +70,10 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initCountryTimezone();
       _scanForHotspots();
+      _wiredProbeTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _probeWiredLan(),
+      );
     });
   }
 
@@ -85,6 +94,7 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
 
   @override
   void dispose() {
+    _wiredProbeTimer?.cancel();
     _ssidController.dispose();
     _wifiSsidController.dispose();
     _wifiPasswordController.dispose();
@@ -93,26 +103,46 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
     super.dispose();
   }
 
+  Future<void> _probeWiredLan() async {
+    if (!mounted) return;
+    if (_step != _ApStep.scanningHotspots && _step != _ApStep.enterSsid) return;
+    final controller = context.read<SetupFlowController>();
+    final found = await controller.discovery.probe(
+      '10.42.1.1',
+      timeout: const Duration(milliseconds: 1200),
+    );
+    if (!mounted) return;
+    if (found != null && _wiredRobot?.ip != found.ip) {
+      setState(() => _wiredRobot = found);
+    } else if (found == null && _wiredRobot != null) {
+      setState(() => _wiredRobot = null);
+    }
+  }
+
+  void _continueWithWired(DiscoveredRobot robot) {
+    _wiredProbeTimer?.cancel();
+    context.read<SetupFlowController>().selectRobot(robot);
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const SetupRobotScreen()),
+    );
+  }
+
   Future<void> _scanForHotspots() async {
     setState(() => _step = _ApStep.scanningHotspots);
     final controller = context.read<SetupFlowController>();
     final wifiJoin = controller.wifiJoin;
 
-    // If a robot is already reachable over LAN cable (direct 10.42.1.1 or
-    // site Ethernet), skip hotspot setup and proceed directly to robot setup.
+    // Check for a robot reachable over LAN cable (direct 10.42.1.1 or
+    // already discovered on Ethernet).
     final lanRobot = controller.selectedRobot ??
         (controller.foundRobots.isNotEmpty ? controller.foundRobots.first : null) ??
         await controller.discovery.probe(
           '10.42.1.1',
-          timeout: const Duration(milliseconds: 1200),
+          timeout: const Duration(milliseconds: 1500),
         );
     if (!mounted) return;
     if (lanRobot != null) {
-      controller.selectRobot(lanRobot);
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const SetupRobotScreen()),
-      );
-      return;
+      setState(() => _wiredRobot = lanRobot);
     }
 
     // Prefill site Wi-Fi name if device is currently on Wi-Fi (before joining robot AP)
@@ -272,9 +302,20 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
         step: 2,
         totalSteps: 5,
         title: 'Set Up a New Robot',
-        subtitle:
-            'Hotspot setup needs a mobile device — join manually instead.',
-        child: _ManualJoinInstructions(),
+        subtitle: _wiredRobot != null
+            ? 'Wired LAN connection detected.'
+            : 'Hotspot setup needs a mobile device — join manually instead.',
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_wiredRobot != null) ...[
+              _buildWiredFoundCard(_wiredRobot!),
+              const SizedBox(height: AppSpacing.lg),
+            ],
+            _ManualJoinInstructions(),
+          ],
+        ),
       );
     }
 
@@ -326,6 +367,10 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_wiredRobot != null) ...[
+            _buildWiredFoundCard(_wiredRobot!),
+            const SizedBox(height: AppSpacing.md),
+          ],
           if (hasScanned && !_manualSsidOpen) ...[
             Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -655,6 +700,54 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
             _ => 'Connecting to robot on Wi-Fi…',
           };
     return _buildBusyStep(label);
+  }
+
+  Widget _buildWiredFoundCard(DiscoveredRobot robot) {
+    return Card(
+      color: AppColors.success.withValues(alpha: 0.12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: AppColors.success),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.cable_rounded, color: AppColors.success),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Wired Connection Found',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.success,
+                        ),
+                      ),
+                      Text(
+                        '${robot.name} · ${robot.ip}',
+                        style: const TextStyle(color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.icon(
+              onPressed: () => _continueWithWired(robot),
+              icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+              label: const Text('Continue with Wired LAN'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildBusyStep(String label, {int step = 3}) {
