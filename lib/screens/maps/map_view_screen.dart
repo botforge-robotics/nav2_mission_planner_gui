@@ -21,6 +21,7 @@ import '../../utils/localize_at_dock.dart';
 import '../../widgets/map/micro_adjustment_hud.dart';
 import '../../widgets/map/not_localized_banner.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
+import '../../widgets/map/goal_pose_validator.dart';
 import '../../widgets/navigation/dock_action_sheet.dart';
 import '../../widgets/navigation/go_to_confirm_sheet.dart';
 import '../dock/dock_position_editor_screen.dart';
@@ -1441,6 +1442,23 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
     if (draft == null || api == null) return;
+
+    if (_dockPose != null &&
+        GoalPoseValidator.isInsideDockLockZone(
+          draft.x,
+          draft.y,
+          dockX: _dockPose!.x,
+          dockY: _dockPose!.y,
+          dockTheta: _dockPose!.theta,
+        )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Cannot save location inside the Dock Lock Zone'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+      return;
+    }
 
     final name = await showDialog<String>(
       context: context,

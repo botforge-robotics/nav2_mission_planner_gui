@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:nav_msgs/msg.dart' as nav_msgs;
 import '../../models/map_zone.dart';
@@ -8,6 +9,7 @@ enum GoalSpaceValidationType {
   unknownSpace,
   obstacle,
   restrictedZone,
+  dockLockZone,
   outOfBounds,
   noMapLoaded;
 
@@ -16,6 +18,7 @@ enum GoalSpaceValidationType {
         GoalSpaceValidationType.unknownSpace => const Color(0xFFF59E0B), // Amber
         GoalSpaceValidationType.obstacle => const Color(0xFFEF4444), // Red
         GoalSpaceValidationType.restrictedZone => const Color(0xFFDC2626), // Strong Red
+        GoalSpaceValidationType.dockLockZone => const Color(0xFFEA580C), // Safety Orange-Red
         GoalSpaceValidationType.outOfBounds => const Color(0xFFF97316), // Orange
         GoalSpaceValidationType.noMapLoaded => const Color(0xFF6B7280), // Gray
       };
@@ -25,6 +28,7 @@ enum GoalSpaceValidationType {
         GoalSpaceValidationType.unknownSpace => Icons.help_outline_rounded,
         GoalSpaceValidationType.obstacle => Icons.dangerous_rounded,
         GoalSpaceValidationType.restrictedZone => Icons.block_rounded,
+        GoalSpaceValidationType.dockLockZone => Icons.lock_rounded,
         GoalSpaceValidationType.outOfBounds => Icons.crop_free_rounded,
         GoalSpaceValidationType.noMapLoaded => Icons.map_outlined,
       };
@@ -34,6 +38,7 @@ enum GoalSpaceValidationType {
         GoalSpaceValidationType.unknownSpace => 'Unknown Space',
         GoalSpaceValidationType.obstacle => 'Obstacle / Wall',
         GoalSpaceValidationType.restrictedZone => 'Restricted Zone',
+        GoalSpaceValidationType.dockLockZone => 'Dock Lock Zone',
         GoalSpaceValidationType.outOfBounds => 'Out of Bounds',
         GoalSpaceValidationType.noMapLoaded => 'No Map',
       };
@@ -73,12 +78,34 @@ class GoalPoseValidator {
   /// Circular footprint radius (15 cm = 30 cm diameter).
   static const double robotRadiusMeters = 0.15;
 
+  /// Checks whether world point `(x, y)` lies inside the Dock Safety Lock Zone
+  /// (`x_rel` in `[-0.35, 0.60)` and `|y_rel| <= 0.70` around dock pose).
+  static bool isInsideDockLockZone(
+    double x,
+    double y, {
+    required double dockX,
+    required double dockY,
+    required double dockTheta,
+    double standoff = 0.70,
+  }) {
+    final dx = x - dockX;
+    final dy = y - dockY;
+    final c = math.cos(dockTheta);
+    final s = math.sin(dockTheta);
+    final xRel = dx * c + dy * s;
+    final yRel = -dx * s + dy * c;
+    final longitudinalLimit = math.max(0.40, standoff - 0.10);
+    final latLimit = math.max(0.60, standoff);
+    return (xRel >= -0.35 && xRel < longitudinalLimit) && yRel.abs() <= latLimit;
+  }
+
   static GoalValidationResult validate({
     required double x,
     required double y,
     nav_msgs.OccupancyGrid? grid,
     nav_msgs.OccupancyGrid? globalCostmap,
     List<MapZone>? zones,
+    ({double x, double y, double theta})? dockPose,
   }) {
     // 1. Check Restricted / Keep-Out Zones
     if (zones != null) {
@@ -92,6 +119,22 @@ class GoalPoseValidator {
           );
         }
       }
+    }
+
+    // 1b. Check Dock Safety Lock Zone
+    if (dockPose != null &&
+        isInsideDockLockZone(
+          x,
+          y,
+          dockX: dockPose.x,
+          dockY: dockPose.y,
+          dockTheta: dockPose.theta,
+        )) {
+      return const GoalValidationResult(
+        isValid: false,
+        type: GoalSpaceValidationType.dockLockZone,
+        message: 'Target is inside the Dock Lock Zone',
+      );
     }
 
     // 2. Validate against Base OccupancyGrid (if present)

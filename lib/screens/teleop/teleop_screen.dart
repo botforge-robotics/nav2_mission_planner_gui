@@ -220,6 +220,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
       grid: _mapGrid,
       globalCostmap: _costmapGrid,
       zones: ZonesController.instance.value,
+      dockPose: DockPoseController.instance.value.dock ?? _dockPose,
     );
     setState(() {
       _goalSelectorActive = true;
@@ -240,6 +241,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
       grid: _mapGrid,
       globalCostmap: _costmapGrid,
       zones: ZonesController.instance.value,
+      dockPose: DockPoseController.instance.value.dock ?? _dockPose,
     );
     setState(() {
       _draftGoalPose = newPose;
@@ -339,6 +341,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
           grid: _mapGrid,
           globalCostmap: _costmapGrid,
           zones: ZonesController.instance.value,
+          dockPose: DockPoseController.instance.value.dock ?? _dockPose,
         );
       });
     }
@@ -354,6 +357,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
           grid: _mapGrid,
           globalCostmap: _costmapGrid,
           zones: ZonesController.instance.value,
+          dockPose: DockPoseController.instance.value.dock ?? _dockPose,
         );
       });
     }
@@ -1208,6 +1212,29 @@ class _LiveMapSection extends StatelessWidget {
     BuildContext context,
     SdkApiService api,
   ) async {
+    final telemetry = context.read<RobotTelemetryProvider>();
+    final effectiveDock = DockPoseController.instance.value.dock;
+    final inLockZone = telemetry.inDockZone ||
+        (effectiveDock != null &&
+            telemetry.poseX != null &&
+            telemetry.poseY != null &&
+            GoalPoseValidator.isInsideDockLockZone(
+              telemetry.poseX!,
+              telemetry.poseY!,
+              dockX: effectiveDock.x,
+              dockY: effectiveDock.y,
+              dockTheta: effectiveDock.theta,
+            ));
+    if (inLockZone) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Cannot save location inside the Dock Lock Zone'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+      return;
+    }
+
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,

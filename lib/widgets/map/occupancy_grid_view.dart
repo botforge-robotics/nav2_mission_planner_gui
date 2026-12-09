@@ -2729,6 +2729,50 @@ class _OccupancyGridPainter extends CustomPainter {
       final dockHeading = atan2(dy, dx);
       final standoffHeading = atan2(-dy, -dx);
 
+      // Draw Dock Safety Lock Zone ([-0.35, 0.60] x [-0.70, 0.70] around dock)
+      if (!dockEditorMode) {
+        final cH = cos(dockHeading);
+        final sH = sin(dockHeading);
+        Offset relToPx(double xr, double yr) => _worldToPixel(
+              grid,
+              dockPt.x + xr * cH - yr * sH,
+              dockPt.y + xr * sH + yr * cH,
+            );
+        final zonePath = Path()
+          ..moveTo(relToPx(-0.35, -0.70).dx, relToPx(-0.35, -0.70).dy)
+          ..lineTo(relToPx(0.60, -0.70).dx, relToPx(0.60, -0.70).dy)
+          ..lineTo(relToPx(0.60, 0.70).dx, relToPx(0.60, 0.70).dy)
+          ..lineTo(relToPx(-0.35, 0.70).dx, relToPx(-0.35, 0.70).dy)
+          ..close();
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFF97316).withValues(alpha: 0.14)
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFEA580C).withValues(alpha: 0.80)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6 * markerScale,
+        );
+        final labelPx = relToPx(-0.35, 0.70);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: 'DOCK LOCK',
+            style: TextStyle(
+              color: const Color(0xFFEA580C),
+              fontSize: 8.5 * markerScale,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, labelPx - Offset(0, tp.height + 2 * markerScale));
+      }
+
       // Connecting guide line
       final linePaint = Paint()
         ..color = AppColors.stateDocking.withValues(alpha: 0.70)
@@ -3363,6 +3407,50 @@ class _OccupancyGridPainter extends CustomPainter {
       final dist = sqrt(dx * dx + dy * dy);
       final dockHeading = atan2(dy, dx);
       final standoffHeading = atan2(-dy, -dx);
+
+      // Draw Dock Safety Lock Zone ([-0.35, 0.60] x [-0.70, 0.70] around dock)
+      if (!dockEditorMode) {
+        final cH = cos(dockHeading);
+        final sH = sin(dockHeading);
+        Offset relToPx(double xr, double yr) => _worldToPixel(
+              grid,
+              dockPt.x + xr * cH - yr * sH,
+              dockPt.y + xr * sH + yr * cH,
+            );
+        final zonePath = Path()
+          ..moveTo(relToPx(-0.35, -0.70).dx, relToPx(-0.35, -0.70).dy)
+          ..lineTo(relToPx(0.60, -0.70).dx, relToPx(0.60, -0.70).dy)
+          ..lineTo(relToPx(0.60, 0.70).dx, relToPx(0.60, 0.70).dy)
+          ..lineTo(relToPx(-0.35, 0.70).dx, relToPx(-0.35, 0.70).dy)
+          ..close();
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFF97316).withValues(alpha: 0.14)
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFEA580C).withValues(alpha: 0.80)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6 * markerScale,
+        );
+        final labelPx = relToPx(-0.35, 0.70);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: 'DOCK LOCK',
+            style: TextStyle(
+              color: const Color(0xFFEA580C),
+              fontSize: 8.5 * markerScale,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, labelPx - Offset(0, tp.height + 2 * markerScale));
+      }
 
       // Connecting guide line
       final linePaint = Paint()
