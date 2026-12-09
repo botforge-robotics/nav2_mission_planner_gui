@@ -441,7 +441,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
 
   Future<void> _loadNorthYaw() async {
     if (widget.isMapping || widget.northYawRad != null) return;
-    final host = Uri.tryParse(widget.ros2.url)?.host;
+    final rawUrl = widget.ros2.url?.toString();
+    if (rawUrl == null || rawUrl.isEmpty) return;
+    final host = Uri.tryParse(rawUrl)?.host;
     if (host == null || host.isEmpty) return;
     try {
       final resp = await http
