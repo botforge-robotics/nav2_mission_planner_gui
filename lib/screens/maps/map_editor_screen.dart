@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import '../../providers/connection_provider.dart';
 import '../../services/sdk_api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/map/occupancy_grid_view.dart';
 
 enum _BrushTool { drawObstacle, eraseObstacle }
 
@@ -217,6 +218,7 @@ class _MapEditorScreenState extends State<MapEditorScreen> {
     setState(() => _saving = true);
     try {
       await sdk.saveMapGrid(widget.mapName, base64Encode(g));
+      OccupancyGridView.clearMapCache(newMapName: widget.mapName);
       if (!mounted) return;
       setState(() {
         _saving = false;
@@ -243,6 +245,7 @@ class _MapEditorScreenState extends State<MapEditorScreen> {
         await sdk.saveMapGrid(widget.mapName, base64Encode(_grid!));
       }
       final res = await sdk.postprocessMap(widget.mapName);
+      OccupancyGridView.clearMapCache(newMapName: widget.mapName);
       await _loadGrid();
       if (!mounted) return;
       setState(() => _cleaning = false);
