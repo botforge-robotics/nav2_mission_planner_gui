@@ -54,11 +54,11 @@ class _AlertsLogScreenState extends State<AlertsLogScreen> {
           children: [
             Icon(Icons.delete_sweep_rounded, color: AppColors.warning),
             SizedBox(width: AppSpacing.sm),
-            Text('Clear Event Log?'),
+            Text('Clear 15-Day Error Log?'),
           ],
         ),
         content: const Text(
-          'This clears the local session alert history. New live events will continue to stream from the robot.',
+          'This removes stored fault & error logs from the robot and clears the viewer. New events will continue to be recorded automatically.',
         ),
         actions: [
           TextButton(
@@ -69,9 +69,9 @@ class _AlertsLogScreenState extends State<AlertsLogScreen> {
             style: FilledButton.styleFrom(backgroundColor: AppColors.warning),
             onPressed: () {
               Navigator.pop(ctx);
-              AlertsController.instance.clear();
+              AlertsController.instance.clear(cleanRobotLogs: true);
             },
-            child: const Text('Clear Log'),
+            child: const Text('Clean Logs'),
           ),
         ],
       ),
@@ -109,12 +109,17 @@ class _AlertsLogScreenState extends State<AlertsLogScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Alerts & Fault Log'),
+        title: const Text('Error & Fault Logs (15d)'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Refresh 15-day logs from robot',
+            onPressed: () => AlertsController.instance.refreshFromRobot(),
+          ),
           if (events.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.delete_sweep_outlined),
-              tooltip: 'Clear session log',
+              tooltip: 'Clean robot error logs',
               onPressed: _clearLogs,
             ),
           Padding(
@@ -483,10 +488,19 @@ class _AlertCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      _titleCase(event.name),
+                      event.displayTitle,
                       style: Theme.of(context).textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w700,
                           ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      event.displayDescription,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.35,
+                        color: AppColors.of(context).textSecondary,
+                      ),
                     ),
                   ],
                 ),
@@ -506,6 +520,7 @@ class _EventTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final icon = switch (event.severity) {
       SdkEventSeverity.critical => Icons.error_rounded,
       SdkEventSeverity.warning => Icons.warning_amber_rounded,
@@ -514,7 +529,7 @@ class _EventTile extends StatelessWidget {
     final color = switch (event.severity) {
       SdkEventSeverity.critical => AppColors.danger,
       SdkEventSeverity.warning => AppColors.warning,
-      SdkEventSeverity.info => AppColors.of(context).primary,
+      SdkEventSeverity.info => colors.primary,
     };
     final tagLabel = switch (event.severity) {
       SdkEventSeverity.critical => 'CRIT',
@@ -524,30 +539,29 @@ class _EventTile extends StatelessWidget {
 
     return Card(
       elevation: 0,
-      margin: const EdgeInsets.only(bottom: 6),
+      margin: const EdgeInsets.only(bottom: 8),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: BorderSide(color: AppColors.of(context).border),
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.border),
       ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => _showEventDetails(context, event),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 10),
-          child: Row(
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          tilePadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 6),
+          childrenPadding: const EdgeInsets.fromLTRB(AppSpacing.md, 0, AppSpacing.md, AppSpacing.md),
+          leading: Icon(icon, size: 20, color: color),
+          title: Row(
             children: [
-              Icon(icon, size: 18, color: color),
-              const SizedBox(width: AppSpacing.sm),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.12),
+                  color: color.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
                   tagLabel,
                   style: TextStyle(
-                    fontSize: 9,
+                    fontSize: 9.5,
                     fontWeight: FontWeight.bold,
                     color: color,
                     letterSpacing: 0.5,
@@ -557,26 +571,82 @@ class _EventTile extends StatelessWidget {
               const SizedBox(width: AppSpacing.sm),
               Expanded(
                 child: Text(
-                  _titleCase(event.name),
+                  event.displayTitle,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
                       ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const SizedBox(width: AppSpacing.sm),
               Text(
                 _timeAgo(event.receivedAt),
                 style: TextStyle(
                   fontSize: 11,
-                  color: AppColors.of(context).textSecondary,
+                  color: colors.textSecondary,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
           ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              event.displayDescription,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.35,
+                color: colors.textSecondary,
+              ),
+            ),
+          ),
+          children: [
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: colors.surfaceSunken,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'Backend & Diagnostic Log',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: event.displayBackendLog));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Backend diagnostic log copied')),
+                          );
+                        },
+                        icon: const Icon(Icons.copy_rounded, size: 14),
+                        label: const Text('Copy Log', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                  SelectableText(
+                    event.displayBackendLog,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      height: 1.4,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -611,7 +681,7 @@ void _showEventDetails(BuildContext context, SdkEvent event) {
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
-                    _titleCase(event.name),
+                    event.displayTitle,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                           fontWeight: FontWeight.bold,
                         ),
@@ -619,23 +689,54 @@ void _showEventDetails(BuildContext context, SdkEvent event) {
                 ),
               ],
             ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              event.displayDescription,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: AppColors.of(context).textSecondary,
+              ),
+            ),
             const SizedBox(height: AppSpacing.md),
             const Divider(height: 1),
             const SizedBox(height: AppSpacing.md),
             _detailRow(context, 'Raw Event Identifier', event.name),
             _detailRow(context, 'Severity Level', event.severity.name.toUpperCase()),
             _detailRow(context, 'Timestamp', event.receivedAt.toIso8601String()),
+            const SizedBox(height: AppSpacing.sm),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text(
+                'Backend & Diagnostic Log',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+              ),
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: AppColors.of(context).surfaceSunken,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: SelectableText(
+                    event.displayBackendLog,
+                    style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(height: AppSpacing.md),
             FilledButton.tonalIcon(
               onPressed: () {
-                Clipboard.setData(ClipboardData(text: event.name));
+                Clipboard.setData(ClipboardData(text: event.displayBackendLog));
                 Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Event name copied to clipboard')),
+                  const SnackBar(content: Text('Diagnostic log copied to clipboard')),
                 );
               },
               icon: const Icon(Icons.copy_rounded, size: 16),
-              label: const Text('Copy Event Key'),
+              label: const Text('Copy Diagnostic Log'),
             ),
           ],
         ),
@@ -675,11 +776,10 @@ Widget _detailRow(BuildContext context, String label, String value) {
   );
 }
 
-String _titleCase(String eventName) => eventName.replaceAll('.', ' · ');
-
 String _timeAgo(DateTime t) {
   final diff = DateTime.now().difference(t);
   if (diff.inSeconds < 60) return '${diff.inSeconds}s ago';
   if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-  return '${diff.inHours}h ago';
+  if (diff.inHours < 24) return '${diff.inHours}h ago';
+  return '${diff.inDays}d ago';
 }

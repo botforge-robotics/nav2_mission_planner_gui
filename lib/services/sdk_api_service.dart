@@ -893,4 +893,23 @@ class SdkApiService {
   }) =>
       _send('POST', '/api/v1/waypoints/save_current',
           body: {'name': name, 'type': type});
+
+  // -- 15-day persistent error & fault logs ----------------------------------
+
+  Future<Map<String, dynamic>> getErrorLogs({
+    int days = 15,
+    String severity = 'all',
+    int limit = 500,
+  }) =>
+      _send('GET', '/api/v1/logs?days=$days&severity=$severity&limit=$limit',
+          timeout: const Duration(seconds: 12));
+
+  Future<Map<String, dynamic>> cleanErrorLogs({int? olderThanDays}) => _send(
+        'POST',
+        '/api/v1/logs/clean',
+        body: {
+          if (olderThanDays != null) 'older_than_days': olderThanDays,
+        },
+        timeout: const Duration(seconds: 12),
+      );
 }
