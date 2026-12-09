@@ -587,9 +587,6 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       try {
         await ActiveMapController.instance.switchMap(api, name);
       } catch (_) {}
-      try {
-        await api.setDockPose(x: dp.x, y: dp.y, theta: dockAngle, map: name);
-      } catch (_) {}
 
       if (mounted) {
         setState(() {
