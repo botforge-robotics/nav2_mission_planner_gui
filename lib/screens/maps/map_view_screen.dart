@@ -2778,7 +2778,7 @@ class _DesktopStudioSidebar extends StatelessWidget {
           FilledButton.icon(
             onPressed: onAddLocation,
             icon: const Icon(Icons.add_location_alt_rounded, size: 16),
-            label: const Text('Save Current Location Pin'),
+            label: const Text('Save Location'),
           ),
           const SizedBox(height: AppSpacing.sm),
 
