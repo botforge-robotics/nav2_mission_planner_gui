@@ -1453,7 +1453,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
         )) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Cannot save location inside the Dock Lock Zone'),
+          content: const Text('Cannot save location inside the Dock Zone'),
           backgroundColor: AppColors.of(context).danger,
         ),
       );

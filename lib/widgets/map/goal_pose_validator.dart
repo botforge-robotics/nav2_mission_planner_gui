@@ -38,7 +38,7 @@ enum GoalSpaceValidationType {
         GoalSpaceValidationType.unknownSpace => 'Unknown Space',
         GoalSpaceValidationType.obstacle => 'Obstacle / Wall',
         GoalSpaceValidationType.restrictedZone => 'Restricted Zone',
-        GoalSpaceValidationType.dockLockZone => 'Dock Lock Zone',
+        GoalSpaceValidationType.dockLockZone => 'Dock Zone',
         GoalSpaceValidationType.outOfBounds => 'Out of Bounds',
         GoalSpaceValidationType.noMapLoaded => 'No Map',
       };
@@ -133,7 +133,7 @@ class GoalPoseValidator {
       return const GoalValidationResult(
         isValid: false,
         type: GoalSpaceValidationType.dockLockZone,
-        message: 'Target is inside the Dock Lock Zone',
+        message: 'Target is inside the Dock Zone',
       );
     }
 

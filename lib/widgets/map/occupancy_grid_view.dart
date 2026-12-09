@@ -2227,16 +2227,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // Fades in once, the moment the first grid decodes — the map "arrives"
     // rather than snapping in over the skeleton.
     Widget revealedFor(double markerScale, {bool trackRenderBox = false}) {
-      Widget child = contentFor(markerScale, trackRenderBox: trackRenderBox);
-      final totalRot =
-          -(widget.isMapping ? (widget.slamAnchorYawRad ?? 0.0) : 0.0) +
-              _viewRotationRad;
-      if (totalRot.abs() > 1e-6) {
-        child = Transform.rotate(
-          angle: totalRot,
-          child: child,
-        );
-      }
+      final child = contentFor(markerScale, trackRenderBox: trackRenderBox);
       if (widget.isMapping) return child;
       return FadeSlideIn(offset: 0, child: child);
     }
@@ -2276,20 +2267,24 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
                   _gestureStartRotationRad + details.rotation);
             }
           },
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              revealedFor(markerScale, trackRenderBox: true),
-              if (roadNodeContentPos != null)
-                Positioned(
-                  left: roadNodeContentPos.dx,
-                  top: roadNodeContentPos.dy,
-                  child: CompositedTransformTarget(
-                    link: _roadNodeLink,
-                    child: const SizedBox.shrink(),
+          child: Transform.rotate(
+            angle: -(widget.isMapping ? (widget.slamAnchorYawRad ?? 0.0) : 0.0) +
+                _viewRotationRad,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                revealedFor(markerScale, trackRenderBox: true),
+                if (roadNodeContentPos != null)
+                  Positioned(
+                    left: roadNodeContentPos.dx,
+                    top: roadNodeContentPos.dy,
+                    child: CompositedTransformTarget(
+                      link: _roadNodeLink,
+                      child: const SizedBox.shrink(),
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -2760,7 +2755,7 @@ class _OccupancyGridPainter extends CustomPainter {
         final labelPx = relToPx(-0.35, 0.70);
         final tp = TextPainter(
           text: TextSpan(
-            text: 'DOCK LOCK',
+            text: 'DOCK ZONE',
             style: TextStyle(
               color: const Color(0xFFEA580C),
               fontSize: 8.5 * markerScale,
@@ -2770,7 +2765,11 @@ class _OccupancyGridPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        tp.paint(canvas, labelPx - Offset(0, tp.height + 2 * markerScale));
+        canvas.save();
+        canvas.translate(labelPx.dx, labelPx.dy);
+        canvas.rotate(-dockHeading);
+        tp.paint(canvas, Offset(2 * markerScale, -tp.height - 2 * markerScale));
+        canvas.restore();
       }
 
       // Connecting guide line
@@ -3439,7 +3438,7 @@ class _OccupancyGridPainter extends CustomPainter {
         final labelPx = relToPx(-0.35, 0.70);
         final tp = TextPainter(
           text: TextSpan(
-            text: 'DOCK LOCK',
+            text: 'DOCK ZONE',
             style: TextStyle(
               color: const Color(0xFFEA580C),
               fontSize: 8.5 * markerScale,
@@ -3449,7 +3448,11 @@ class _OccupancyGridPainter extends CustomPainter {
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        tp.paint(canvas, labelPx - Offset(0, tp.height + 2 * markerScale));
+        canvas.save();
+        canvas.translate(labelPx.dx, labelPx.dy);
+        canvas.rotate(-dockHeading);
+        tp.paint(canvas, Offset(2 * markerScale, -tp.height - 2 * markerScale));
+        canvas.restore();
       }
 
       // Connecting guide line
