@@ -230,6 +230,8 @@ class OccupancyGridView extends StatefulWidget {
     this.draftMarkerColor,
     this.mapName,
     this.robotRadius = GoalPoseValidator.robotRadiusMeters,
+    this.newsCompassAlignment = Alignment.bottomRight,
+    this.newsCompassMargin = const EdgeInsets.all(10),
   });
 
   /// The active map name to display, or null to track [ActiveMapController.instance.activeMap].
@@ -237,6 +239,8 @@ class OccupancyGridView extends StatefulWidget {
 
   /// Physical circular footprint radius of the robot in meters (default 0.15m = 30cm diameter).
   final double robotRadius;
+  final Alignment newsCompassAlignment;
+  final EdgeInsets newsCompassMargin;
 
   static final Set<_OccupancyGridViewState> _activeInstances = {};
 
@@ -1537,39 +1541,41 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     return Stack(
       children: [
         child,
-        Positioned(
-          right: 10,
-          top: 10,
-          child: IgnorePointer(
-            child: LayoutBuilder(
-              builder: (context, _) {
-                final colors = AppColors.of(context);
-                return Container(
-                  width: 56,
-                  height: 56,
-                  decoration: BoxDecoration(
-                    color: colors.surface.withValues(alpha: 0.86),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: colors.border.withValues(alpha: 0.8),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.16),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
+        Align(
+          alignment: widget.newsCompassAlignment,
+          child: Padding(
+            padding: widget.newsCompassMargin,
+            child: IgnorePointer(
+              child: LayoutBuilder(
+                builder: (context, _) {
+                  final colors = AppColors.of(context);
+                  return Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: colors.surface.withValues(alpha: 0.86),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: colors.border.withValues(alpha: 0.8),
                       ),
-                    ],
-                  ),
-                  child: CustomPaint(
-                    painter: _NewsArrowsPainter(
-                      northColor: colors.danger,
-                      axisColor: colors.textSecondary,
-                      labelColor: colors.textPrimary,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.16),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
-                  ),
-                );
-              },
+                    child: CustomPaint(
+                      painter: _NewsArrowsPainter(
+                        northColor: colors.danger,
+                        axisColor: colors.textSecondary,
+                        labelColor: colors.textPrimary,
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
         ),

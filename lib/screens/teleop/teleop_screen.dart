@@ -1230,6 +1230,11 @@ class _LiveMapSection extends StatelessWidget {
                         mapName: ActiveMapController.instance.activeMap,
                         interactive: true,
                         showRobot: true,
+                        newsCompassAlignment: Alignment.bottomRight,
+                        newsCompassMargin: const EdgeInsets.only(
+                          right: AppSpacing.sm,
+                          bottom: 64,
+                        ),
                         showDock: visibleLayers.contains(MapLayer.dock),
                         showPath: visibleLayers.contains(MapLayer.path),
                         showLaserScan:
