@@ -886,4 +886,11 @@ class SdkApiService {
   Future<Map<String, dynamic>> postprocessMap(String name) =>
       _send('POST', '/api/v1/maps/${Uri.encodeComponent(name)}/postprocess',
           timeout: const Duration(seconds: 20));
+
+  Future<Map<String, dynamic>> saveCurrentLocation(
+    String name, {
+    String type = 'waypoint',
+  }) =>
+      _send('POST', '/api/v1/waypoints/save_current',
+          body: {'name': name, 'type': type});
 }

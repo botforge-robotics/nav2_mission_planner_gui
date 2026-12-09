@@ -1204,6 +1204,62 @@ class _LiveMapSection extends StatelessWidget {
   final VoidCallback onDockTap;
   final void Function(RoadNode node)? onRoadNodeTap;
 
+  Future<void> _promptSaveCurrentLocation(
+    BuildContext context,
+    SdkApiService api,
+  ) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Save Current Location'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Location Name',
+            hintText: 'e.g. pickup_1, kitchen, station_a',
+          ),
+          onSubmitted: (v) {
+            final trimmed = v.trim();
+            if (trimmed.isNotEmpty) Navigator.pop(dialogCtx, trimmed);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final trimmed = controller.text.trim();
+              if (trimmed.isNotEmpty) Navigator.pop(dialogCtx, trimmed);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty || !context.mounted) return;
+
+    try {
+      await api.saveCurrentLocation(name);
+      await LocationsController.instance.refresh(api);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Saved location "$name"')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save location: $e')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -1348,15 +1404,62 @@ class _LiveMapSection extends StatelessWidget {
                     ),
                   ),
 
-                // Bottom-Left: Speed HUD (only when selector is not active)
+                // Bottom-Left: Speed HUD + Save Current Location button
                 if (!goalSelectorActive)
                   Positioned(
                     left: AppSpacing.sm,
                     bottom: AppSpacing.sm,
-                    child: HudChip(
-                      text: telemetry.linearSpeedMps != null
-                          ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
-                          : '— m/s',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        HudChip(
+                          text: telemetry.linearSpeedMps != null
+                              ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
+                              : '— m/s',
+                        ),
+                        if (api != null) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          Material(
+                            color: colors.surface.withValues(alpha: 0.90),
+                            borderRadius: BorderRadius.circular(999),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => _promptSaveCurrentLocation(context, api!),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: colors.primary.withValues(alpha: 0.6),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.add_location_alt_rounded,
+                                      size: 14,
+                                      color: colors.primary,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      'Save Location',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: colors.textPrimary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
 
