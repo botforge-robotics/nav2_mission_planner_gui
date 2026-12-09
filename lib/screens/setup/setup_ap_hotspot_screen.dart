@@ -176,14 +176,12 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
     final controller = context.read<SetupFlowController>();
     final wifiJoin = controller.wifiJoin;
 
-    // Check for a robot reachable over LAN cable (direct 10.42.1.1 or
-    // already discovered on Ethernet).
-    final lanRobot = controller.selectedRobot ??
-        (controller.foundRobots.isNotEmpty ? controller.foundRobots.first : null) ??
-        await controller.discovery.probe(
-          '10.42.1.1',
-          timeout: const Duration(milliseconds: 1500),
-        );
+    // Check for a NavProMini robot reachable over direct wired LAN (10.42.1.1)
+    // via the /api/v1/system/info (model == 'NavProMini') handshake.
+    final lanRobot = await controller.discovery.probe(
+      '10.42.1.1',
+      timeout: const Duration(milliseconds: 1500),
+    );
     if (!mounted) return;
     if (lanRobot != null) {
       setState(() => _wiredRobot = lanRobot);
