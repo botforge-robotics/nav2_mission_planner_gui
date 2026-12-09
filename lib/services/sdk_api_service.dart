@@ -503,6 +503,25 @@ class SdkApiService {
   Future<Map<String, dynamic>> setCurrentAsDefaultMotionSettings() =>
       _send('POST', '/api/v1/motion/settings/set_as_default');
 
+  // -- imu & compass calibration -----------------------------------------------
+
+  Future<Map<String, dynamic>> getImuCalibrationStatus() =>
+      _send('GET', '/api/v1/imu/calibrate');
+
+  Future<Map<String, dynamic>> startImuCalibration({
+    required String mode,
+    double? durationSec,
+    bool? autoRotateRobot,
+  }) =>
+      _send('POST', '/api/v1/imu/calibrate', body: {
+        'mode': mode,
+        if (durationSec != null) 'duration_sec': durationSec,
+        if (autoRotateRobot != null) 'auto_rotate_robot': autoRotateRobot,
+      });
+
+  Future<Map<String, dynamic>> cancelImuCalibration() =>
+      _send('POST', '/api/v1/imu/calibrate/cancel', body: {});
+
   /// Fetches the currently loaded map name from the robot.
   Future<String?> getCurrentMap() async {
     try {

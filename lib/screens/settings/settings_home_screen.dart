@@ -20,6 +20,7 @@ import '../robot_status/robot_status_screen.dart';
 import 'gamepad_settings_screen.dart';
 import 'ai_voice_settings_screen.dart';
 import 'motion_settings_screen.dart';
+import 'imu_calibration_screen.dart';
 import '../../services/gamepad_service.dart';
 import 'help_about_screen.dart';
 import 'software_update_screen.dart';
@@ -103,6 +104,13 @@ class _SettingsHomeScreenState extends State<SettingsHomeScreen> {
                   subtitle: 'Autonomous cruising, turning, and docking speeds',
                   onTap: () => pushWithTelemetry(
                       context, const MotionSettingsScreen()),
+                ),
+                _SettingsTile(
+                  icon: Icons.explore_rounded,
+                  title: 'IMU & Compass Calibration',
+                  subtitle: 'Calibrate BNO055 gyroscope, accelerometer, and compass',
+                  onTap: () => pushWithTelemetry(
+                      context, const ImuCalibrationScreen()),
                 ),
                 AnimatedBuilder(
                   animation: GamepadService.instance,
