@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -32,13 +31,12 @@ class _MapEditorScreenState extends State<MapEditorScreen> {
   bool _loading = true;
   bool _saving = false;
   bool _cleaning = false;
-  bool _rotating = false;
   String? _error;
 
   int _width = 0;
   int _height = 0;
   double _resolution = 0.05;
-  double _northYawRad = math.pi / 2;
+  double _northYawRad = 1.5707963267948966;
   Uint8List? _grid;
   final List<Uint8List> _undoStack = [];
   ui.Image? _image;
@@ -91,7 +89,7 @@ class _MapEditorScreenState extends State<MapEditorScreen> {
       final w = (res['width'] as num).toInt();
       final h = (res['height'] as num).toInt();
       final resolution = (res['resolution'] as num?)?.toDouble() ?? 0.05;
-      final northYaw = (res['north_yaw'] as num?)?.toDouble() ?? (math.pi / 2);
+      final northYaw = (res['north_yaw'] as num?)?.toDouble() ?? 1.5707963267948966;
       final bytes = base64Decode(res['data_b64'] as String);
       if (!mounted) return;
       _grid = Uint8List.fromList(bytes);
@@ -273,40 +271,6 @@ class _MapEditorScreenState extends State<MapEditorScreen> {
     }
   }
 
-  Future<void> _rotateMap(double angleDeg) async {
-    final sdk = _sdk();
-    if (sdk == null || _rotating) return;
-    setState(() => _rotating = true);
-    try {
-      if (_dirty && _grid != null) {
-        await sdk.saveMapGrid(widget.mapName, base64Encode(_grid!));
-        _dirty = false;
-      }
-      final res = await sdk.rotateMap(widget.mapName, angleDeg: angleDeg);
-      _fittedOnce = false;
-      OccupancyGridView.clearMapCache(newMapName: widget.mapName);
-      await _loadGrid();
-      if (!mounted) return;
-      if (res['north_yaw'] is num) {
-        _northYawRad = (res['north_yaw'] as num).toDouble();
-      }
-      setState(() => _rotating = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Rotated map ${angleDeg > 0 ? '+' : ''}${angleDeg.toStringAsFixed(0)}° (with waypoints, dock & zones)',
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _rotating = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Rotate map failed: $e')),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
@@ -409,38 +373,6 @@ class _MapEditorScreenState extends State<MapEditorScreen> {
                           Text(
                             'Left-drag: paint • Right-drag / Scroll: pan & zoom',
                             style: TextStyle(fontSize: 12, color: colors.textSecondary),
-                          ),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Rotate Map:',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: colors.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              for (final deg in const [-90.0, -15.0, -5.0, -1.0, 1.0, 5.0, 15.0, 90.0, 180.0])
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 4),
-                                  child: OutlinedButton(
-                                    onPressed: (_loading || _rotating) ? null : () => _rotateMap(deg),
-                                    style: OutlinedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                      minimumSize: Size.zero,
-                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    ),
-                                    child: Text(
-                                      deg == 180.0
-                                          ? '180°'
-                                          : '${deg > 0 ? '+' : ''}${deg.toInt()}°',
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                  ),
-                                ),
-                            ],
                           ),
                         ],
                       ),

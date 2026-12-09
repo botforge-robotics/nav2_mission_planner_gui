@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:geometry_msgs/msg.dart' as geometry_msgs;
@@ -435,6 +436,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   int? _draggingVertexIndex;
   int? _draggingRoadNodeId;
   double? _fetchedNorthYawRad;
+  double _viewRotationRad = 0.0;
+  double _gestureStartRotationRad = 0.0;
 
   Future<void> _loadNorthYaw() async {
     if (widget.isMapping || widget.northYawRad != null) return;
@@ -1600,7 +1603,10 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   /// on views that never asked for a robot marker in the first place (e.g.
   /// Maps List's thumbnail, which passes showRobot: false).
   Widget _withNewsCompass(Widget child) {
-    final northYaw = widget.northYawRad ?? _fetchedNorthYawRad ?? (pi / 2);
+    final baseNorthYaw = widget.northYawRad ?? _fetchedNorthYawRad ?? (pi / 2);
+    final effectiveNorthYaw = baseNorthYaw - _viewRotationRad;
+    final rotatedDeg = (_viewRotationRad * 180 / pi) % 360;
+    final isRotated = _viewRotationRad.abs() > 0.02;
     return Stack(
       children: [
         child,
@@ -1608,8 +1614,52 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           alignment: widget.newsCompassAlignment,
           child: Padding(
             padding: widget.newsCompassMargin,
-            child: IgnorePointer(
-              child: NewsCompassBadge(northYawRad: northYaw),
+            child: Tooltip(
+              message: widget.interactive
+                  ? 'Drag compass or right-drag map to rotate • Tap to reset North'
+                  : 'Compass directions',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.interactive && isRotated
+                    ? () => setState(() => _viewRotationRad = 0.0)
+                    : null,
+                onPanUpdate: widget.interactive
+                    ? (d) => setState(() {
+                          _viewRotationRad += d.delta.dx * 0.02;
+                        })
+                    : null,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    NewsCompassBadge(northYawRad: effectiveNorthYaw),
+                    if (widget.interactive && isRotated)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.of(context)
+                                .surface
+                                .withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.of(context).border,
+                            ),
+                          ),
+                          child: Text(
+                            '${rotatedDeg.round()}° ↺',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.of(context).textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -2076,31 +2126,50 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             // Wraps (rather than nests inside) InteractiveViewer so the tap
             // recognizer doesn't compete with its own pan/zoom recognizer —
             // see the class doc on [posePicking].
-            GestureDetector(
-              onTapUp: (details) => _placeDraft(details.globalPosition),
-              onLongPressStart: widget.onMapLongPressWorld != null
-                  ? (details) => _handleMapLongPress(details.globalPosition)
-                  : null,
-              child: InteractiveViewer(
-                transformationController: _controller,
-                minScale: 0.02,
-                maxScale: 10,
-                boundaryMargin: const EdgeInsets.all(double.infinity),
-                constrained: false,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    contentFor(markerScale, trackRenderBox: true),
-                    if (handleContentPos != null)
-                      Positioned(
-                        left: handleContentPos.dx,
-                        top: handleContentPos.dy,
-                        child: CompositedTransformTarget(
-                          link: _handleLink,
-                          child: const SizedBox.shrink(),
-                        ),
-                      ),
-                  ],
+            Listener(
+              onPointerMove: (ev) {
+                if ((ev.buttons & kSecondaryMouseButton) != 0) {
+                  setState(() => _viewRotationRad += ev.delta.dx * 0.008);
+                }
+              },
+              child: GestureDetector(
+                onTapUp: (details) => _placeDraft(details.globalPosition),
+                onLongPressStart: widget.onMapLongPressWorld != null
+                    ? (details) => _handleMapLongPress(details.globalPosition)
+                    : null,
+                child: InteractiveViewer(
+                  transformationController: _controller,
+                  minScale: 0.02,
+                  maxScale: 10,
+                  boundaryMargin: const EdgeInsets.all(double.infinity),
+                  constrained: false,
+                  onInteractionStart: (_) =>
+                      _gestureStartRotationRad = _viewRotationRad,
+                  onInteractionUpdate: (details) {
+                    if (details.pointerCount >= 2 && details.rotation != 0.0) {
+                      setState(() => _viewRotationRad =
+                          _gestureStartRotationRad + details.rotation);
+                    }
+                  },
+                  child: Transform.rotate(
+                    angle: -(widget.isMapping ? (widget.slamAnchorYawRad ?? 0.0) : 0.0) +
+                        _viewRotationRad,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        contentFor(markerScale, trackRenderBox: true),
+                        if (handleContentPos != null)
+                          Positioned(
+                            left: handleContentPos.dx,
+                            top: handleContentPos.dy,
+                            child: CompositedTransformTarget(
+                              link: _handleLink,
+                              child: const SizedBox.shrink(),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -2159,9 +2228,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // rather than snapping in over the skeleton.
     Widget revealedFor(double markerScale, {bool trackRenderBox = false}) {
       Widget child = contentFor(markerScale, trackRenderBox: trackRenderBox);
-      if (widget.isMapping && widget.slamAnchorYawRad != null) {
+      final totalRot =
+          -(widget.isMapping ? (widget.slamAnchorYawRad ?? 0.0) : 0.0) +
+              _viewRotationRad;
+      if (totalRot.abs() > 1e-6) {
         child = Transform.rotate(
-          angle: -widget.slamAnchorYawRad!,
+          angle: totalRot,
           child: child,
         );
       }
@@ -2183,28 +2255,42 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           ? _worldToPixel(_grid!, selectedRoadNode.x, selectedRoadNode.y)
           : null;
 
-      final viewer = InteractiveViewer(
-        transformationController: _controller,
-        panEnabled: _draggingVertexIndex == null && _draggingRoadNodeId == null,
-        scaleEnabled: _draggingVertexIndex == null && _draggingRoadNodeId == null,
-        minScale: 0.02,
-        maxScale: 10,
-        boundaryMargin: const EdgeInsets.all(double.infinity),
-        constrained: false,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            revealedFor(markerScale, trackRenderBox: true),
-            if (roadNodeContentPos != null)
-              Positioned(
-                left: roadNodeContentPos.dx,
-                top: roadNodeContentPos.dy,
-                child: CompositedTransformTarget(
-                  link: _roadNodeLink,
-                  child: const SizedBox.shrink(),
+      final viewer = Listener(
+        onPointerMove: (ev) {
+          if ((ev.buttons & kSecondaryMouseButton) != 0) {
+            setState(() => _viewRotationRad += ev.delta.dx * 0.008);
+          }
+        },
+        child: InteractiveViewer(
+          transformationController: _controller,
+          panEnabled: _draggingVertexIndex == null && _draggingRoadNodeId == null,
+          scaleEnabled: _draggingVertexIndex == null && _draggingRoadNodeId == null,
+          minScale: 0.02,
+          maxScale: 10,
+          boundaryMargin: const EdgeInsets.all(double.infinity),
+          constrained: false,
+          onInteractionStart: (_) => _gestureStartRotationRad = _viewRotationRad,
+          onInteractionUpdate: (details) {
+            if (details.pointerCount >= 2 && details.rotation != 0.0) {
+              setState(() => _viewRotationRad =
+                  _gestureStartRotationRad + details.rotation);
+            }
+          },
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              revealedFor(markerScale, trackRenderBox: true),
+              if (roadNodeContentPos != null)
+                Positioned(
+                  left: roadNodeContentPos.dx,
+                  top: roadNodeContentPos.dy,
+                  child: CompositedTransformTarget(
+                    link: _roadNodeLink,
+                    child: const SizedBox.shrink(),
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       );
 
