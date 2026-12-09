@@ -63,8 +63,17 @@ class _SdkStateBuilderState extends State<SdkStateBuilder> {
         final state = snapshot.data ?? SdkState.unknown;
         if (snapshot.hasData && snapshot.data != null) {
           final s = snapshot.data!;
-          if (s.mapName != null && s.mapName!.isNotEmpty) {
-            ActiveMapController.instance.syncFromSdkState(s.mapName, api: SdkApiService(_ip));
+          final mapName = s.mapName;
+          if (mapName != null &&
+              mapName.isNotEmpty &&
+              mapName != 'default' &&
+              mapName != ActiveMapController.instance.activeMap) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                ActiveMapController.instance
+                    .syncFromSdkState(mapName, api: SdkApiService(_ip));
+              }
+            });
           }
           if (s.cpuLoadPct != null || s.cpuTempC != null || s.batteryTempC != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
