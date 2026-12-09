@@ -20,8 +20,12 @@ class SetupFlowController extends ChangeNotifier {
         wifiJoin = wifiJoin ?? WifiJoinService();
 
   final RobotDiscoveryService discovery;
-  final ProvisioningService provisioning;
+  ProvisioningService provisioning;
   final WifiJoinService wifiJoin;
+
+  void setPortalBase(String portalBase) {
+    provisioning = ProvisioningService(portalBase: portalBase);
+  }
 
   bool isScanning = false;
   String? scanError;
@@ -313,6 +317,7 @@ class SetupFlowController extends ChangeNotifier {
     scanError = null;
     foundRobots.clear();
     selectedRobot = null;
+    provisioning = ProvisioningService();
     manualLookupInProgress = false;
     manualLookupError = null;
     apJoining = false;

@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import '../../providers/setup_flow_controller.dart';
 import '../../services/provisioning_service.dart';
 import '../../services/robot_discovery_service.dart';
+import '../../services/rosbridge_probe.dart';
 import '../../services/wifi_join_service.dart';
 import '../../theme/app_theme.dart';
 import 'setup_robot_screen.dart';
@@ -35,7 +36,9 @@ enum _ApStep {
 /// in favor of the manual-instructions screen on web/desktop, where there
 /// is no Wi-Fi API to call at all — see WifiJoinService.isSupported.
 class SetupApHotspotScreen extends StatefulWidget {
-  const SetupApHotspotScreen({super.key});
+  const SetupApHotspotScreen({super.key, this.startAtCredentials = false});
+
+  final bool startAtCredentials;
 
   @override
   State<SetupApHotspotScreen> createState() => _SetupApHotspotScreenState();
@@ -67,13 +70,20 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.startAtCredentials) {
+      _step = _ApStep.credentialsForm;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initCountryTimezone();
-      _scanForHotspots();
-      _wiredProbeTimer = Timer.periodic(
-        const Duration(seconds: 2),
-        (_) => _probeWiredLan(),
-      );
+      if (widget.startAtCredentials) {
+        _loadAvailableNetworks();
+      } else {
+        _scanForHotspots();
+        _wiredProbeTimer = Timer.periodic(
+          const Duration(seconds: 2),
+          (_) => _probeWiredLan(),
+        );
+      }
     });
   }
 
@@ -119,12 +129,46 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
     }
   }
 
-  void _continueWithWired(DiscoveredRobot robot) {
+  Future<void> _continueWithWired(DiscoveredRobot robot) async {
     _wiredProbeTimer?.cancel();
-    context.read<SetupFlowController>().selectRobot(robot);
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const SetupRobotScreen()),
+    final controller = context.read<SetupFlowController>();
+    controller.selectRobot(robot);
+    setState(() {
+      _joiningSsid = 'Wired LAN (${robot.ip})';
+      _step = _ApStep.joining;
+    });
+
+    // If ROS 2 / rosbridge is already running, proceed directly to SetupRobotScreen.
+    final rosOk = await probeRosbridge(
+      robot.rosbridgeUrl,
+      timeout: const Duration(seconds: 2),
     );
+    if (!mounted) return;
+    if (rosOk) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const SetupRobotScreen()),
+      );
+      return;
+    }
+
+    // Otherwise, the robot is still in setup mode — use its portal over wired LAN.
+    final portalBase = 'http://${robot.ip}';
+    try {
+      await ProvisioningService(portalBase: portalBase).fetchStatus();
+      if (!mounted) return;
+      controller.setPortalBase(portalBase);
+      setState(() => _step = _ApStep.credentialsForm);
+      _loadAvailableNetworks();
+      return;
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      _error =
+          'Connected to ${robot.name} (${robot.ip}), but its setup portal and '
+          'navigation services are still starting. Wait a few seconds and try again.';
+      _step = _ApStep.error;
+    });
   }
 
   Future<void> _scanForHotspots() async {
@@ -171,7 +215,9 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
   Future<void> _loadAvailableNetworks() async {
     setState(() => _loadingAvailableNetworks = true);
     final controller = context.read<SetupFlowController>();
-    await controller.wifiJoin.forceWifiNetwork(true);
+    if (controller.provisioning.portalBase.contains('10.42.0.1')) {
+      await controller.wifiJoin.forceWifiNetwork(true);
+    }
     final networks = await controller.getAvailableSiteNetworks();
     if (!mounted) return;
     setState(() {
@@ -297,7 +343,8 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
   Widget build(BuildContext context) {
     final wifiJoin = context.read<SetupFlowController>().wifiJoin;
 
-    if (!wifiJoin.isSupported) {
+    if (!wifiJoin.isSupported &&
+        (_step == _ApStep.scanningHotspots || _step == _ApStep.enterSsid)) {
       return SetupScaffold(
         step: 2,
         totalSteps: 5,

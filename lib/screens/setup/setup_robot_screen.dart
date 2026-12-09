@@ -3,10 +3,12 @@ import 'package:provider/provider.dart';
 
 import '../../providers/connection_provider.dart';
 import '../../providers/setup_flow_controller.dart';
+import '../../services/provisioning_service.dart';
 import '../../services/robot_connection_store.dart';
 import '../../services/rosbridge_probe.dart';
 import '../../services/sdk_api_service.dart';
 import '../../theme/app_theme.dart';
+import 'setup_ap_hotspot_screen.dart';
 import 'setup_dock_map_screen.dart';
 import 'setup_scaffold.dart';
 
@@ -67,6 +69,22 @@ class _SetupRobotScreenState extends State<SetupRobotScreen> {
         MaterialPageRoute(builder: (_) => const SetupDockMapScreen()),
       );
     } else {
+      // If rosbridge isn't running yet because the robot is still in setup
+      // mode (e.g. connected over wired LAN 10.42.1.1), hand off to the
+      // provisioning credentials form over the robot's IP.
+      final portalBase = 'http://${robot.ip}';
+      try {
+        await ProvisioningService(portalBase: portalBase).fetchStatus();
+        if (!mounted) return;
+        context.read<SetupFlowController>().setPortalBase(portalBase);
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => const SetupApHotspotScreen(startAtCredentials: true),
+          ),
+        );
+        return;
+      } catch (_) {}
+      if (!mounted) return;
       setState(() {
         _error = 'Could not connect to ${robot.name}. Make sure it\'s still on '
             'the same network and try again.';
