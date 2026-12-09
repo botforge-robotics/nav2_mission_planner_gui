@@ -95,7 +95,25 @@ class _SetupApHotspotScreenState extends State<SetupApHotspotScreen> {
 
   Future<void> _scanForHotspots() async {
     setState(() => _step = _ApStep.scanningHotspots);
-    final wifiJoin = context.read<SetupFlowController>().wifiJoin;
+    final controller = context.read<SetupFlowController>();
+    final wifiJoin = controller.wifiJoin;
+
+    // If a robot is already reachable over LAN cable (direct 10.42.1.1 or
+    // site Ethernet), skip hotspot setup and proceed directly to robot setup.
+    final lanRobot = controller.selectedRobot ??
+        (controller.foundRobots.isNotEmpty ? controller.foundRobots.first : null) ??
+        await controller.discovery.probe(
+          '10.42.1.1',
+          timeout: const Duration(milliseconds: 1200),
+        );
+    if (!mounted) return;
+    if (lanRobot != null) {
+      controller.selectRobot(lanRobot);
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const SetupRobotScreen()),
+      );
+      return;
+    }
 
     // Prefill site Wi-Fi name if device is currently on Wi-Fi (before joining robot AP)
     if (_wifiSsidController.text.trim().isEmpty) {
