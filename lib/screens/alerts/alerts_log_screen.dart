@@ -634,13 +634,18 @@ class _EventTile extends StatelessWidget {
                       ),
                     ],
                   ),
-                  SelectableText(
-                    event.displayBackendLog,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontFamily: 'monospace',
-                      height: 1.4,
-                      color: colors.textPrimary,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 220),
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        event.displayBackendLog,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontFamily: 'monospace',
+                          height: 1.4,
+                          color: colors.textPrimary,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -657,13 +662,18 @@ void _showEventDetails(BuildContext context, SdkEvent event) {
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true,
     builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
+        ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             Row(
               children: [
                 Icon(
@@ -714,14 +724,17 @@ void _showEventDetails(BuildContext context, SdkEvent event) {
               children: [
                 Container(
                   width: double.infinity,
+                  constraints: const BoxConstraints(maxHeight: 240),
                   padding: const EdgeInsets.all(AppSpacing.sm),
                   decoration: BoxDecoration(
                     color: AppColors.of(context).surfaceSunken,
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: SelectableText(
-                    event.displayBackendLog,
-                    style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      event.displayBackendLog,
+                      style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+                    ),
                   ),
                 ),
               ],
@@ -738,7 +751,8 @@ void _showEventDetails(BuildContext context, SdkEvent event) {
               icon: const Icon(Icons.copy_rounded, size: 16),
               label: const Text('Copy Diagnostic Log'),
             ),
-          ],
+            ],
+          ),
         ),
       ),
     ),
