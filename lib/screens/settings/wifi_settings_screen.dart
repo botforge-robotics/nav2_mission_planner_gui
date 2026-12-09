@@ -24,6 +24,7 @@ class _WifiSettingsScreenState extends State<WifiSettingsScreen> {
   bool _scanning = false;
   bool _connecting = false;
   String? _error;
+  int _linkRefreshToken = 0;
 
   @override
   void initState() {
@@ -51,6 +52,7 @@ class _WifiSettingsScreenState extends State<WifiSettingsScreen> {
       setState(() {
         _status = st;
         _error = null;
+        _linkRefreshToken++;
       });
     } catch (e) {
       if (!mounted) return;
@@ -172,9 +174,26 @@ class _WifiSettingsScreenState extends State<WifiSettingsScreen> {
           ),
         ),
       );
-      await Future.delayed(const Duration(seconds: 3));
-      if (!mounted) return;
-      await _refreshStatus();
+      // Wait for navpro-sdk's background restart (triggered at +2s) to finish
+      // and wifi_connected to settle, polling until status succeeds.
+      for (var i = 0; i < 6; i++) {
+        await Future.delayed(const Duration(milliseconds: 1500));
+        if (!mounted) return;
+        final apiAfter = _sdk();
+        if (apiAfter == null) break;
+        try {
+          final st = await apiAfter.wifiStatus();
+          if (!mounted) return;
+          setState(() {
+            _status = st;
+            _error = null;
+            _linkRefreshToken++;
+          });
+          if (st['wifi_connected'] == true) break;
+        } catch (_) {
+          // SDK may still be restarting; keep polling.
+        }
+      }
 
       // If connected over wired LAN and Wi-Fi now has an IP, offer immediate switch.
       if (!mounted) return;
@@ -213,6 +232,8 @@ class _WifiSettingsScreenState extends State<WifiSettingsScreen> {
           if (!mounted) return;
           if (reachable != null) {
             await conn.updateRobotIp(wifiIp);
+            if (!mounted) return;
+            await _refreshStatus();
             if (!mounted) return;
             messenger?.showSnackBar(
               SnackBar(content: Text('Switched to Wireless Wi-Fi ($wifiIp)')),
@@ -319,7 +340,7 @@ class _WifiSettingsScreenState extends State<WifiSettingsScreen> {
                 ),
               ),
               const SizedBox(height: AppSpacing.sm),
-              const ConnectionLinkSwitch(),
+              ConnectionLinkSwitch(refreshToken: _linkRefreshToken),
               if (_error != null) ...[
                 const SizedBox(height: AppSpacing.sm),
                 Card(

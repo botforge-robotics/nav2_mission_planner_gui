@@ -11,7 +11,9 @@ import '../theme/app_theme.dart';
 /// Shows a Wired (Ethernet) vs Wireless (Wi-Fi) connection switch whenever
 /// the connected robot reports both interfaces online with distinct IPs.
 class ConnectionLinkSwitch extends StatefulWidget {
-  const ConnectionLinkSwitch({super.key});
+  const ConnectionLinkSwitch({super.key, this.refreshToken = 0});
+
+  final int refreshToken;
 
   /// Extracts wired and wireless IPs from `GET /api/v1/system/wifi/status`.
   static ({String? wifiIp, String? ethernetIp, bool bothAvailable})
@@ -45,6 +47,14 @@ class _ConnectionLinkSwitchState extends State<ConnectionLinkSwitch> {
   void initState() {
     super.initState();
     _pollTimer = Timer.periodic(const Duration(seconds: 10), (_) => _refresh());
+  }
+
+  @override
+  void didUpdateWidget(covariant ConnectionLinkSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.refreshToken != oldWidget.refreshToken) {
+      _refresh();
+    }
   }
 
   @override
