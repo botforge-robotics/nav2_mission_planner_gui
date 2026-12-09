@@ -706,6 +706,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     }
 
     if (widget.isMapping) {
+      _cachedGrid = null;
+      _cachedImage = null;
+      _cachedMapName = null;
       _initMappingPlaceholderGrid();
     } else if (_cachedGrid != null && _cachedImage != null) {
       _grid = _cachedGrid;
@@ -726,6 +729,22 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // high zoom instead of staying a legible, constant-size "you are here".
     _controller.addListener(_onViewTransformChanged);
     _subscribeAll();
+    if (widget.isMapping) {
+      // slam_toolbox takes 2-4s to boot after entering mapping mode; if /map
+      // was subscribed before slam_toolbox advertised it, re-subscribe so
+      // rosbridge binds to the new publisher without reopening the GUI.
+      _mapRetryTimer?.cancel();
+      int tries = 0;
+      _mapRetryTimer = Timer.periodic(const Duration(seconds: 2), (t) {
+        if (!mounted || !widget.isMapping || (_grid != null && !_isPlaceholderGrid)) {
+          t.cancel();
+          return;
+        }
+        tries++;
+        _resubscribeMap();
+        if (tries >= 6) t.cancel();
+      });
+    }
   }
 
   void _onActiveMapChanged() {
@@ -1141,6 +1160,20 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   @override
   void didUpdateWidget(covariant OccupancyGridView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isMapping != oldWidget.isMapping) {
+      _cachedGrid = null;
+      _cachedImage = null;
+      _grid = null;
+      _image = null;
+      _isPlaceholderGrid = false;
+      if (widget.isMapping) {
+        _initMappingPlaceholderGrid();
+      }
+      _resubscribeMap();
+      if (!widget.isMapping) {
+        reloadMap(force: true, targetMapName: widget.mapName);
+      }
+    }
     if (widget.mapName != oldWidget.mapName && widget.mapName != null) {
       if (widget.mapName != _cachedMapName) {
         clearAndReload(targetMapName: widget.mapName);
