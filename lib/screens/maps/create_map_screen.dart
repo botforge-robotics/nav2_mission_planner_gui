@@ -96,6 +96,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   bool _hasMovedAwayFromDock = false;
   double? _mappingStartRx;
   double? _mappingStartRy;
+  double? _mappingAnchorYawRad;
 
   final FocusNode _keyboardFocusNode = FocusNode();
   bool _cockpitCollapsed = false;
@@ -150,6 +151,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       if (widget.alreadyMapping) {
         // Mapping is already running on the robot — skip setMode, just
         // show the live mapping view immediately.
+        _refreshMappingAnchorYaw(api);
         setState(() {
           _phase = _Phase.mapping;
         });
@@ -220,6 +222,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       _hasMovedAwayFromDock = false;
       _mappingStartRx = null;
       _mappingStartRy = null;
+      await _refreshMappingAnchorYaw(api);
       setState(() {
         _phase = _Phase.mapping;
         _busyMessage = null;
@@ -254,6 +257,16 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
         _error = 'Failed to start mapping: $e';
       });
     }
+  }
+
+  Future<void> _refreshMappingAnchorYaw(SdkApiService api) async {
+    try {
+      final res = await api.modeStatus();
+      final raw = res['mapping_anchor_yaw'];
+      if (raw is num && mounted) {
+        setState(() => _mappingAnchorYawRad = raw.toDouble());
+      }
+    } catch (_) {}
   }
 
   Subscriber<std_msgs.StringMessage>? _modeSub;
@@ -822,6 +835,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
                         showRobot: true,
                         showLocalizationBadge: false,
                         isMapping: true,
+                        slamAnchorYawRad: _mappingAnchorYawRad,
                         initialPose: null,
                         showDock: true,
                         showPath: visibleLayers.contains(MapLayer.path),

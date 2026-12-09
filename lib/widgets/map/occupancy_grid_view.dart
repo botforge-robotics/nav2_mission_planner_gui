@@ -232,6 +232,8 @@ class OccupancyGridView extends StatefulWidget {
     this.robotRadius = GoalPoseValidator.robotRadiusMeters,
     this.newsCompassAlignment = Alignment.bottomRight,
     this.newsCompassMargin = const EdgeInsets.all(10),
+    this.slamAnchorYawRad,
+    this.northYawRad,
   });
 
   /// The active map name to display, or null to track [ActiveMapController.instance.activeMap].
@@ -241,6 +243,13 @@ class OccupancyGridView extends StatefulWidget {
   final double robotRadius;
   final Alignment newsCompassAlignment;
   final EdgeInsets newsCompassMargin;
+
+  /// Initial compass ENU yaw captured when SLAM mapping started, used to keep
+  /// live SLAM view North-up (matching the post-save compass-aligned map).
+  final double? slamAnchorYawRad;
+
+  /// Direction of True North in the map frame (ENU radians, default `pi/2` = straight up).
+  final double? northYawRad;
 
   static final Set<_OccupancyGridViewState> _activeInstances = {};
 
@@ -425,6 +434,24 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   geometry_msgs.PoseWithCovarianceStamped? _odomPose;
   int? _draggingVertexIndex;
   int? _draggingRoadNodeId;
+  double? _fetchedNorthYawRad;
+
+  Future<void> _loadNorthYaw() async {
+    if (widget.isMapping || widget.northYawRad != null) return;
+    final host = Uri.tryParse(widget.ros2.url)?.host;
+    if (host == null || host.isEmpty) return;
+    try {
+      final resp = await http
+          .get(Uri.parse('http://$host:8090/api/v1/maps/current/info'))
+          .timeout(const Duration(seconds: 2));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        if (data is Map && data['north_yaw'] is num && mounted) {
+          setState(() => _fetchedNorthYawRad = (data['north_yaw'] as num).toDouble());
+        }
+      }
+    } catch (_) {}
+  }
 
 
   /// The live `map` -> `odom` transform, tracked only while the local
@@ -690,6 +717,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     super.initState();
     OccupancyGridView._activeInstances.add(this);
     ActiveMapController.instance.addListener(_onActiveMapChanged);
+    _loadNorthYaw();
     _pose = widget.initialPose;
     _path = widget.initialPath;
     final activeIsDark = AppThemeController.instance.isDarkMode;
@@ -766,6 +794,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       _localCostmap = null;
     });
     _resubscribeMap();
+    _loadNorthYaw();
     reloadMap(force: true, targetMapName: targetMapName);
   }
 
@@ -1571,6 +1600,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   /// on views that never asked for a robot marker in the first place (e.g.
   /// Maps List's thumbnail, which passes showRobot: false).
   Widget _withNewsCompass(Widget child) {
+    final northYaw = widget.northYawRad ?? _fetchedNorthYawRad ?? (pi / 2);
     return Stack(
       children: [
         child,
@@ -1579,36 +1609,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           child: Padding(
             padding: widget.newsCompassMargin,
             child: IgnorePointer(
-              child: LayoutBuilder(
-                builder: (context, _) {
-                  final colors = AppColors.of(context);
-                  return Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: colors.surface.withValues(alpha: 0.86),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: colors.border.withValues(alpha: 0.8),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.16),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: CustomPaint(
-                      painter: _NewsArrowsPainter(
-                        northColor: colors.danger,
-                        axisColor: colors.textSecondary,
-                        labelColor: colors.textPrimary,
-                      ),
-                    ),
-                  );
-                },
-              ),
+              child: NewsCompassBadge(northYawRad: northYaw),
             ),
           ),
         ),
@@ -2157,7 +2158,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // Fades in once, the moment the first grid decodes — the map "arrives"
     // rather than snapping in over the skeleton.
     Widget revealedFor(double markerScale, {bool trackRenderBox = false}) {
-      final child = contentFor(markerScale, trackRenderBox: trackRenderBox);
+      Widget child = contentFor(markerScale, trackRenderBox: trackRenderBox);
+      if (widget.isMapping && widget.slamAnchorYawRad != null) {
+        child = Transform.rotate(
+          angle: -widget.slamAnchorYawRad!,
+          child: child,
+        );
+      }
       if (widget.isMapping) return child;
       return FadeSlideIn(offset: 0, child: child);
     }
@@ -4014,16 +4021,61 @@ class _RenderReporter extends RenderProxyBox {
   }
 }
 
+/// Reusable N/E/W/S directional compass badge for map views and editors.
+class NewsCompassBadge extends StatelessWidget {
+  const NewsCompassBadge({
+    super.key,
+    this.northYawRad = pi / 2,
+    this.size = 56,
+  });
+
+  final double northYawRad;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.86),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: colors.border.withValues(alpha: 0.8),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: CustomPaint(
+        painter: _NewsArrowsPainter(
+          northColor: colors.danger,
+          axisColor: colors.textSecondary,
+          labelColor: colors.textPrimary,
+          northYawRad: northYawRad,
+        ),
+      ),
+    );
+  }
+}
+
 class _NewsArrowsPainter extends CustomPainter {
   const _NewsArrowsPainter({
     required this.northColor,
     required this.axisColor,
     required this.labelColor,
+    this.northYawRad = pi / 2,
   });
 
   final Color northColor;
   final Color axisColor;
   final Color labelColor;
+  final double northYawRad;
 
   void _drawArrow(Canvas canvas, Offset center, Offset dir, double len, Color color) {
     final tip = center + dir * len;
@@ -4064,23 +4116,29 @@ class _NewsArrowsPainter extends CustomPainter {
     const arrowLen = 13.0;
     const labelDist = 20.5;
 
-    // ENU map orientation: North = Up (-Y), East = Right (+X), South = Down (+Y), West = Left (-X)
-    _drawArrow(canvas, c, const Offset(0, -1), arrowLen, northColor);
-    _drawArrow(canvas, c, const Offset(1, 0), arrowLen, axisColor);
-    _drawArrow(canvas, c, const Offset(0, 1), arrowLen, axisColor);
-    _drawArrow(canvas, c, const Offset(-1, 0), arrowLen, axisColor);
+    Offset dirVec(double yawRad) => Offset(cos(yawRad), -sin(yawRad));
+    final nDir = dirVec(northYawRad);
+    final eDir = dirVec(northYawRad - pi / 2);
+    final sDir = dirVec(northYawRad + pi);
+    final wDir = dirVec(northYawRad + pi / 2);
+
+    _drawArrow(canvas, c, nDir, arrowLen, northColor);
+    _drawArrow(canvas, c, eDir, arrowLen, axisColor);
+    _drawArrow(canvas, c, sDir, arrowLen, axisColor);
+    _drawArrow(canvas, c, wDir, arrowLen, axisColor);
 
     canvas.drawCircle(c, 2.2, Paint()..color = labelColor);
 
-    _drawLabel(canvas, 'N', c + const Offset(0, -labelDist), northColor);
-    _drawLabel(canvas, 'E', c + const Offset(labelDist, 0), labelColor);
-    _drawLabel(canvas, 'S', c + const Offset(0, labelDist), labelColor);
-    _drawLabel(canvas, 'W', c + const Offset(-labelDist, 0), labelColor);
+    _drawLabel(canvas, 'N', c + nDir * labelDist, northColor);
+    _drawLabel(canvas, 'E', c + eDir * labelDist, labelColor);
+    _drawLabel(canvas, 'S', c + sDir * labelDist, labelColor);
+    _drawLabel(canvas, 'W', c + wDir * labelDist, labelColor);
   }
 
   @override
   bool shouldRepaint(covariant _NewsArrowsPainter old) =>
       old.northColor != northColor ||
       old.axisColor != axisColor ||
-      old.labelColor != labelColor;
+      old.labelColor != labelColor ||
+      old.northYawRad != northYawRad;
 }

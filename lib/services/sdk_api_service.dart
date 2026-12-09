@@ -903,6 +903,21 @@ class SdkApiService {
       _send('POST', '/api/v1/maps/${Uri.encodeComponent(name)}/postprocess',
           timeout: const Duration(seconds: 20));
 
+  Future<Map<String, dynamic>> rotateMap(
+    String name, {
+    double? angleDeg,
+    String? direction,
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/maps/${Uri.encodeComponent(name)}/rotate',
+        body: {
+          if (angleDeg != null) 'angle_deg': angleDeg,
+          if (direction != null) 'direction': direction,
+        },
+        timeout: const Duration(seconds: 30),
+      );
+
   Future<Map<String, dynamic>> saveCurrentLocation(
     String name, {
     String type = 'waypoint',
