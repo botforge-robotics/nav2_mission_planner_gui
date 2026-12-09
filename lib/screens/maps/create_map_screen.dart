@@ -193,7 +193,26 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       _error = null;
     });
     try {
-      await api.setMode('mapping');
+      const maxAttempts = 5;
+      for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          await api.setMode('mapping');
+          break;
+        } on SdkApiException catch (e) {
+          final isBooting = e.isUnreachable ||
+              e.code == 'service_unavailable' ||
+              e.status == 503;
+          if (!isBooting || attempt == maxAttempts) rethrow;
+          if (mounted) {
+            setState(() {
+              _busyMessage =
+                  'Waiting for robot services… (retry $attempt/$maxAttempts)';
+            });
+          }
+          await Future.delayed(const Duration(seconds: 2));
+          if (!mounted) return;
+        }
+      }
       if (!mounted) return;
       context.read<RobotTelemetryProvider>().resetForMapping();
       _dockPose = null;
@@ -754,6 +773,14 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
                             style: const TextStyle(
                                 color: AppColors.textSecondary,
                                 fontSize: 14),
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
+                          TextButton(
+                            onPressed: () {
+                              if (!mounted) return;
+                              Navigator.of(context).pop();
+                            },
+                            child: const Text('Cancel'),
                           ),
                         ],
                       ),
