@@ -31,20 +31,20 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
   })>[
     (
       index: 1,
-      title: 'Step 1: Gyroscope Zero-Rate Bias (~5s)',
-      detail: 'Keep the robot completely still on a flat surface. Retries automatically if motion is detected.',
+      title: 'Step 1: Gyroscope Bias',
+      detail: 'Keep the robot completely still on a flat surface until stability converges.',
       icon: Icons.rotate_right_rounded,
     ),
     (
       index: 2,
-      title: 'Step 2: Accelerometer Level (~5s)',
-      detail: 'Keep the robot level and stationary to calibrate the gravity vector (9.81 m/s²).',
+      title: 'Step 2: Accelerometer Level',
+      detail: 'Keep the robot level and stationary until gravity alignment converges.',
       icon: Icons.horizontal_rule_rounded,
     ),
     (
       index: 3,
-      title: 'Step 3: Compass 360° Sweep (~15–35s)',
-      detail: 'Ensure ~1 m clear space around the robot. It will gently rotate 360° to calibrate hard/soft-iron magnetic distortion.',
+      title: 'Step 3: Compass 360° Sweep',
+      detail: 'Ensure ~1 m clear space around the robot. It will rotate 360° until magnetic fit confidence is met.',
       icon: Icons.explore_rounded,
     ),
   ];
@@ -196,19 +196,22 @@ class _ImuCalibrationScreenState extends State<ImuCalibrationScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'BNO055 9-DOF Fusion (Pi)',
+                              'IMU & Compass Status',
                               style: TextStyle(
+                                fontSize: 15,
                                 fontWeight: FontWeight.w700,
+                                letterSpacing: -0.2,
                                 color: colors.textPrimary,
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
                               saved != null
-                                  ? 'Calibration active (${saved['path'] ?? 'saved'})'
+                                  ? 'Calibrated & active'
                                   : 'Not calibrated yet — follow the 3-step procedure below',
                               style: TextStyle(
-                                fontSize: 12,
+                                fontSize: 13,
+                                height: 1.35,
                                 color: colors.textSecondary,
                               ),
                             ),

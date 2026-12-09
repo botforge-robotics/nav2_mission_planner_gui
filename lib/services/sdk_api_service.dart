@@ -871,4 +871,19 @@ class SdkApiService {
     if (modelPreference != null) body['model_preference'] = modelPreference;
     return _send('POST', '/api/v1/voice/config', body: body);
   }
+
+  // -- map editor & post-processing ------------------------------------------
+
+  Future<Map<String, dynamic>> getMapGrid(String name) =>
+      _send('GET', '/api/v1/maps/${Uri.encodeComponent(name)}/grid',
+          timeout: const Duration(seconds: 15));
+
+  Future<Map<String, dynamic>> saveMapGrid(String name, String dataB64) =>
+      _send('PUT', '/api/v1/maps/${Uri.encodeComponent(name)}/grid',
+          body: {'data_b64': dataB64},
+          timeout: const Duration(seconds: 20));
+
+  Future<Map<String, dynamic>> postprocessMap(String name) =>
+      _send('POST', '/api/v1/maps/${Uri.encodeComponent(name)}/postprocess',
+          timeout: const Duration(seconds: 20));
 }

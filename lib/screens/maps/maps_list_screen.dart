@@ -16,6 +16,7 @@ import '../../widgets/design/status_pulse.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
 import '../../widgets/sdk_state_builder.dart';
 import 'create_map_screen.dart';
+import 'map_editor_screen.dart';
 import 'map_view_screen.dart';
 
 /// Reference §5's Maps list, laid out to match the team's Stitch mockup
@@ -490,7 +491,17 @@ class _BodyState extends State<_Body> {
                           ],
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.md),
+                      const SizedBox(width: AppSpacing.sm),
+                      IconButton(
+                        icon: const Icon(Icons.edit_rounded),
+                        tooltip: 'Edit Map (Draw / Erase)',
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => MapEditorScreen(mapName: name),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
                       ClipRRect(
                         borderRadius:
                             BorderRadius.circular(AppSpacing.inputRadius),
