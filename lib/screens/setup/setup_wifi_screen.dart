@@ -173,14 +173,22 @@ class _ManualEntry extends StatelessWidget {
   }
 }
 
-class _Body extends StatelessWidget {
+class _Body extends StatefulWidget {
   const _Body({required this.controller, required this.onSelect});
 
   final SetupFlowController controller;
   final ValueChanged<DiscoveredRobot> onSelect;
 
   @override
+  State<_Body> createState() => _BodyState();
+}
+
+class _BodyState extends State<_Body> {
+  bool? _preferWired;
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
     if (controller.scanError != null) {
       return _Message(
         icon: Icons.wifi_off_rounded,
@@ -206,36 +214,78 @@ class _Body extends StatelessWidget {
       );
     }
 
-    return ListView.separated(
-      itemCount:
-          controller.foundRobots.length + (controller.isScanning ? 1 : 0),
-      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
-      itemBuilder: (context, i) {
-        if (i >= controller.foundRobots.length) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
-            child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          );
-        }
-        final robot = controller.foundRobots[i];
-        return Card(
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.xs,
-            ),
-            leading: const CircleAvatar(
-              backgroundColor: AppColors.background,
-              child: Icon(Icons.smart_toy_rounded, color: AppColors.primary),
-            ),
-            title: Text(robot.name,
-                style: Theme.of(context).textTheme.titleMedium),
-            subtitle: Text(robot.ip),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () => onSelect(robot),
+    final hasWired = controller.foundRobots.any((r) => r.ip == '10.42.1.1');
+    final hasWireless = controller.foundRobots
+        .any((r) => r.ip != '10.42.1.1' && r.ip != '10.42.0.1');
+    final showLinkSwitch = hasWired && hasWireless;
+    final useWired = _preferWired ?? true;
+    final visibleRobots = showLinkSwitch
+        ? controller.foundRobots
+            .where((r) => useWired ? r.ip == '10.42.1.1' : r.ip != '10.42.1.1')
+            .toList()
+        : controller.foundRobots;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showLinkSwitch) ...[
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment<bool>(
+                value: true,
+                icon: Icon(Icons.cable_rounded, size: 18),
+                label: Text('Wired LAN'),
+              ),
+              ButtonSegment<bool>(
+                value: false,
+                icon: Icon(Icons.wifi_rounded, size: 18),
+                label: Text('Wireless Wi-Fi'),
+              ),
+            ],
+            selected: {useWired},
+            onSelectionChanged: (s) => setState(() => _preferWired = s.first),
           ),
-        );
-      },
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        Expanded(
+          child: ListView.separated(
+            itemCount: visibleRobots.length + (controller.isScanning ? 1 : 0),
+            separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
+            itemBuilder: (context, i) {
+              if (i >= visibleRobots.length) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                );
+              }
+              final robot = visibleRobots[i];
+              final isWired = robot.ip == '10.42.1.1';
+              return Card(
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs,
+                  ),
+                  leading: CircleAvatar(
+                    backgroundColor: AppColors.background,
+                    child: Icon(
+                      isWired ? Icons.cable_rounded : Icons.smart_toy_rounded,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                  title: Text(robot.name,
+                      style: Theme.of(context).textTheme.titleMedium),
+                  subtitle: Text(
+                    isWired ? 'Wired LAN · ${robot.ip}' : 'Wireless · ${robot.ip}',
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => widget.onSelect(robot),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

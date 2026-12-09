@@ -129,6 +129,8 @@ class SdkApiService {
       _send('GET', '/api/v1/system/health');
   Future<Map<String, dynamic>> systemTemperature() =>
       _send('GET', '/api/v1/state/temperature');
+  Future<Map<String, dynamic>> wifiStatus() =>
+      _send('GET', '/api/v1/system/wifi/status');
 
 
   /// Factory-resets the robot: wipes all saved maps, waypoints, missions,

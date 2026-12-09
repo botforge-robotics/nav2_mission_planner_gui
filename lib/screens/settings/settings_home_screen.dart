@@ -11,6 +11,7 @@ import '../../services/sdk_state_service.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/breakpoints.dart';
 import '../../utils/push_with_telemetry.dart';
+import '../../widgets/connection_link_switch.dart';
 import '../../widgets/design/animated_metric.dart';
 import '../../widgets/design/fade_in.dart';
 import '../../widgets/design/status_pulse.dart';
@@ -91,6 +92,8 @@ class _SettingsHomeScreenState extends State<SettingsHomeScreen> {
               padding: const EdgeInsets.all(AppSpacing.lg),
               children: [
                 const _RobotSummaryCard(),
+                const SizedBox(height: AppSpacing.sm),
+                const ConnectionLinkSwitch(),
                 const SizedBox(height: AppSpacing.lg),
                 _SettingsTile(
                   icon: Icons.tune_rounded,
