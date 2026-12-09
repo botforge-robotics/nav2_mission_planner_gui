@@ -1564,7 +1564,7 @@ class _AppBarBatteryWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pct = telemetry.batteryPercentage;
-    final isCharging = telemetry.chargeStatus == ChargeStatus.charging;
+    final isCharging = telemetry.isDockedOrCharging;
     final isLow = pct != null && pct < 20;
 
     final Color statusColor = isCharging

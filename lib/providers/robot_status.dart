@@ -25,15 +25,17 @@ RobotStatus deriveRobotStatus({
       sdkState.missionStatus == 'paused') {
     return RobotStatus.missionInProgress;
   }
-  if (telemetry.chargeStatus == ChargeStatus.charging) {
-    return RobotStatus.charging;
-  }
-  if (telemetry.chargeStatus == ChargeStatus.full) {
-    if (telemetry.batteryPercentage != null &&
-        telemetry.batteryPercentage! < 99.95) {
-      return RobotStatus.charging;
-    }
+  if (telemetry.dockStatus == 'full' ||
+      (telemetry.chargeStatus == ChargeStatus.full &&
+          (telemetry.batteryPercentage ?? 0) >= 99.95)) {
     return RobotStatus.charged;
+  }
+  if (telemetry.isDockedOrCharging) {
+    if (telemetry.batteryPercentage != null &&
+        telemetry.batteryPercentage! >= 99.95) {
+      return RobotStatus.charged;
+    }
+    return RobotStatus.charging;
   }
   if (sdkState.mode == 'mapping') return RobotStatus.mapping;
   final speed = telemetry.linearSpeedMps;

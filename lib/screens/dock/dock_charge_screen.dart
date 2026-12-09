@@ -146,10 +146,14 @@ class _DockChargeScreenState extends State<DockChargeScreen> {
     final robotIp = context.watch<ConnectionProvider>().robot?.ip;
     final telemetry = context.watch<RobotTelemetryProvider>();
     final battery = telemetry.batteryPercentage;
-    final charging = telemetry.chargeStatus == ChargeStatus.charging;
+    final charging = telemetry.isDockedOrCharging;
     final activeDetail = telemetry.batteryDetail ?? _batteryDetail;
     final operation = _dockStatus?['operation'] as String?;
     final busy = _busy || operation == 'docking' || operation == 'undocking';
+    final isDocked = telemetry.isDockedOrCharging ||
+        operation == 'docked' ||
+        operation == 'charging' ||
+        operation == 'full';
     final tagVisible = _dockStatus?['tag_visible'] == true;
 
     return Scaffold(
@@ -393,7 +397,7 @@ class _DockChargeScreenState extends State<DockChargeScreen> {
                                 padding: const EdgeInsets.symmetric(vertical: 14),
                               ),
                               icon: const Icon(Icons.logout_rounded, size: 18),
-                              onPressed: busy
+                              onPressed: (busy || !isDocked)
                                   ? null
                                   : () => _act((api) => api.undock()),
                               label: const Text('Undock'),
@@ -414,8 +418,9 @@ class _DockChargeScreenState extends State<DockChargeScreen> {
                                           color: Colors.white),
                                     )
                                   : const Icon(Icons.ev_station_rounded, size: 18),
-                              onPressed:
-                                  busy ? null : () => _act((api) => api.dock()),
+                              onPressed: (busy || isDocked)
+                                  ? null
+                                  : () => _act((api) => api.dock()),
                               label: const Text('Send to Dock'),
                             ),
                           ),

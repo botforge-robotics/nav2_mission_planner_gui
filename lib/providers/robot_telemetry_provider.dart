@@ -113,6 +113,15 @@ class RobotTelemetryProvider extends ChangeNotifier {
           dockStatus == 'docked' ||
           dockStatus == 'charging' ||
           dockStatus == 'full');
+
+  /// True when the robot is actively charging, full on the dock, or docked.
+  /// Prevents 100% float/trickle BMS toggling from flickering UI between charging and idle.
+  bool get isDockedOrCharging =>
+      chargeStatus == ChargeStatus.charging ||
+      chargeStatus == ChargeStatus.full ||
+      dockStatus == 'docked' ||
+      dockStatus == 'charging' ||
+      dockStatus == 'full';
   Map<String, dynamic>? batteryDetail;
   double? batteryTemperature;
   double? cpuTemperature;
