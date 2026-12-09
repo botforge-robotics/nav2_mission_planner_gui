@@ -2016,11 +2016,21 @@ class _NavigationDispatcherCardState extends State<_NavigationDispatcherCard> {
 
                       final uniqueDestinations = <String, _DirectDestination>{};
                       for (final l in locList) {
-                        final id = 'loc:${l['name']}';
+                        final rawName = (l['name'] as String? ?? '').trim();
+                        final lowerName = rawName.toLowerCase();
+                        final locType = (l['type'] as String? ?? '').toLowerCase();
+                        if (locType == 'dock' ||
+                            lowerName == 'charging dock' ||
+                            lowerName == 'dock standoff' ||
+                            lowerName.contains('standoff') ||
+                            lowerName.contains('dock zone')) {
+                          continue;
+                        }
+                        final id = 'loc:$rawName';
                         if (!uniqueDestinations.containsKey(id)) {
                           uniqueDestinations[id] = _DirectDestination(
                             id: id,
-                            label: l['name'] as String? ?? 'Unnamed Location',
+                            label: rawName.isNotEmpty ? rawName : 'Unnamed Location',
                             isNode: false,
                             data: l,
                           );
