@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -374,6 +375,7 @@ class SdkApiService {
     required double x,
     required double y,
     double theta = 0.0,
+    bool useCompass = false,
     String? map,
   }) =>
       _send('PUT', '/api/v1/dock/pose',
@@ -381,8 +383,22 @@ class SdkApiService {
             'x': x,
             'y': y,
             'theta': theta,
+            if (useCompass) 'use_compass': true,
             if (map != null) 'map': map,
           });
+
+  Future<Map<String, dynamic>> gotoCompass({
+    required double x,
+    required double y,
+    required double compassDeg,
+    bool replace = true,
+  }) =>
+      _send('POST', '/api/v1/navigation/goto_compass', body: {
+        'x': x,
+        'y': y,
+        'theta': compassDeg,
+        'replace': replace,
+      });
 
   /// Permanently removes the saved dock pose from the robot.
   Future<void> deleteDockPose() => _send('DELETE', '/api/v1/dock/pose');
@@ -911,5 +927,55 @@ class SdkApiService {
           if (olderThanDays != null) 'older_than_days': olderThanDays,
         },
         timeout: const Duration(seconds: 12),
+      );
+
+  // -- fleet cloning & backup (ZIP export/import + P2P 4-digit master/clone) --
+
+  Future<Uint8List> exportFleetZip() async {
+    final uri = Uri.parse('http://$robotIp:$port/api/v1/fleet/export');
+    try {
+      final resp = await http.get(uri).timeout(const Duration(seconds: 60));
+      if (resp.statusCode != 200) {
+        throw SdkApiException('export_failed', 'Export failed (${resp.statusCode})', const {}, resp.statusCode);
+      }
+      return resp.bodyBytes;
+    } on SdkApiException {
+      rethrow;
+    } catch (e) {
+      throw SdkApiException('unreachable', 'Failed to export fleet ZIP: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>> importFleetZip(Uint8List zipBytes) => _send(
+        'POST',
+        '/api/v1/fleet/import',
+        body: {'zip_b64': base64Encode(zipBytes)},
+        timeout: const Duration(seconds: 90),
+      );
+
+  Future<Map<String, dynamic>> startMasterClone() =>
+      _send('POST', '/api/v1/fleet/master/start',
+          body: const {}, timeout: const Duration(seconds: 30));
+
+  Future<Map<String, dynamic>> stopMasterClone() =>
+      _send('POST', '/api/v1/fleet/master/stop',
+          body: const {}, timeout: const Duration(seconds: 10));
+
+  Future<Map<String, dynamic>> masterCloneStatus() =>
+      _send('GET', '/api/v1/fleet/master/status');
+
+  Future<Map<String, dynamic>> applyCloneFromMaster({
+    required String code,
+    String? masterIp,
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/fleet/clone/apply',
+        body: {
+          'code': code,
+          if (masterIp != null && masterIp.trim().isNotEmpty)
+            'master_ip': masterIp.trim(),
+        },
+        timeout: const Duration(seconds: 90),
       );
 }

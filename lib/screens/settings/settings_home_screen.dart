@@ -21,6 +21,7 @@ import 'gamepad_settings_screen.dart';
 import 'ai_voice_settings_screen.dart';
 import 'motion_settings_screen.dart';
 import 'imu_calibration_screen.dart';
+import 'fleet_clone_screen.dart';
 import '../../services/gamepad_service.dart';
 import 'help_about_screen.dart';
 import 'software_update_screen.dart';
@@ -200,6 +201,13 @@ class _SettingsHomeScreenState extends State<SettingsHomeScreen> {
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
                   child: Divider(),
+                ),
+                _SettingsTile(
+                  icon: Icons.copy_all_rounded,
+                  title: 'Fleet Cloning & Backup',
+                  subtitle: 'Export/import ZIP bundle or P2P 4-digit Master/Clone',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const FleetCloneScreen())),
                 ),
                 _SettingsTile(
                   icon: Icons.perm_media_rounded,
