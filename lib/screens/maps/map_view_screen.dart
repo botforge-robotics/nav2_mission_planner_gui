@@ -24,6 +24,7 @@ import '../../widgets/map/occupancy_grid_view.dart';
 import '../../widgets/navigation/dock_action_sheet.dart';
 import '../../widgets/navigation/go_to_confirm_sheet.dart';
 import '../dock/dock_position_editor_screen.dart';
+import 'map_editor_screen.dart';
 
 /// Reference §5's Map View (2D) — the currently-active map, live, with the
 /// robot's position, plus real controls: zoom, a Layers panel (dock,
@@ -1484,6 +1485,33 @@ class _MapViewScreenState extends State<MapViewScreen> {
     return Scaffold(
       appBar: AppBar(
         title: Text(isDesktop ? '2D Map Cockpit' : 'Map View'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: TextButton.icon(
+              icon: const Icon(Icons.brush_rounded, size: 18),
+              label: const Text('Edit Map'),
+              onPressed: () async {
+                final targetMap =
+                    _activeMapName ?? ActiveMapController.instance.activeMap;
+                if (targetMap == null || targetMap.isEmpty || targetMap == 'default') {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('No active map selected to edit')),
+                  );
+                  return;
+                }
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => MapEditorScreen(mapName: targetMap),
+                  ),
+                );
+                if (mounted) {
+                  OccupancyGridView.reloadActiveMap(targetMapName: targetMap);
+                }
+              },
+            ),
+          ),
+        ],
       ),
       body: ros2 == null
           ? const Center(child: Text('Not connected.'))
