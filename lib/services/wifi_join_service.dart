@@ -271,66 +271,83 @@ class WifiJoinService {
 
   Future<bool> _connectHotspotWindows(String ssid) async {
     final tempDir = Directory.systemTemp;
-    final tempFile = File(
-      '${tempDir.path}${Platform.pathSeparator}navpro_wlan_${DateTime.now().millisecondsSinceEpoch}.xml',
-    );
+    final fileName = 'navpro_wlan_${DateTime.now().millisecondsSinceEpoch}.xml';
+    final tempFile = File('${tempDir.path}${Platform.pathSeparator}$fileName');
     try {
       final xml = buildWlanProfileXml(ssid);
       await tempFile.writeAsString(xml);
-      final absPath = tempFile.absolute.path;
 
-      // 1. Add profile: try user=current first (does not require administrator elevation),
-      // fallback to all-user profile.
-      var addRes = await Process.run('netsh', [
-        'wlan',
-        'add',
-        'profile',
-        'filename=$absPath',
-        'user=current',
-      ]);
+      // Remove any stale profile for this SSID so old auth/key settings don't linger.
+      await Process.run('netsh', ['wlan', 'delete', 'profile', 'name=$ssid']);
+
+      // 1. Add profile using relative filename in tempDir (avoids spaces in %TEMP% breaking netsh).
+      var addRes = await Process.run(
+        'netsh',
+        ['wlan', 'add', 'profile', 'filename=$fileName', 'user=current'],
+        workingDirectory: tempDir.path,
+      );
       if (addRes.exitCode != 0) {
-        addRes = await Process.run('netsh', [
-          'wlan',
-          'add',
-          'profile',
-          'filename=$absPath',
-        ]);
+        addRes = await Process.run(
+          'netsh',
+          ['wlan', 'add', 'profile', 'filename=$fileName'],
+          workingDirectory: tempDir.path,
+        );
       }
       if (addRes.exitCode != 0) {
         return false;
       }
 
+      // Detect primary wireless interface name if available (helps on multi-adapter PCs).
+      String? ifaceName;
+      try {
+        final ifRes = await Process.run('netsh', ['wlan', 'show', 'interfaces']);
+        if (ifRes.exitCode == 0) {
+          for (final rawLine in (ifRes.stdout as String).split('\n')) {
+            final line = rawLine.trim();
+            final m = RegExp(r'^Name\s*:\s*(.+)$', caseSensitive: false).firstMatch(line);
+            if (m != null) {
+              final n = m.group(1)?.trim();
+              if (n != null && n.isNotEmpty) {
+                ifaceName = n;
+                break;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+
       // 2. Connect to the network profile
-      var connRes = await Process.run('netsh', [
+      final connectArgs = <String>[
         'wlan',
         'connect',
         'name=$ssid',
-      ]);
+        'ssid=$ssid',
+        if (ifaceName != null) 'interface=$ifaceName',
+      ];
+      var connRes = await Process.run('netsh', connectArgs);
+      if (connRes.exitCode != 0 && ifaceName != null) {
+        connRes = await Process.run('netsh', ['wlan', 'connect', 'name=$ssid', 'ssid=$ssid']);
+      }
       if (connRes.exitCode != 0) {
-        connRes = await Process.run('netsh', [
-          'wlan',
-          'connect',
-          'name=$ssid',
-          'ssid=$ssid',
-        ]);
+        connRes = await Process.run('netsh', ['wlan', 'connect', 'name=$ssid']);
       }
       if (connRes.exitCode != 0) {
         return false;
       }
 
-      // 3. Poll briefly to see if connection settles
-      for (var i = 0; i < 20; i++) {
+      // 3. Poll until DHCP / subnet settles (or SSID matches)
+      for (var i = 0; i < 30; i++) {
         await Future.delayed(const Duration(milliseconds: 500));
         if (await isOnSetupHotspotSubnet()) {
           return true;
         }
         final current = await currentSsid();
-        if (current == ssid) {
+        if (current == ssid && i >= 6) {
           return true;
         }
       }
 
-      return true;
+      return false;
     } catch (_) {
       return false;
     } finally {
@@ -351,7 +368,7 @@ class WifiJoinService {
       final sock = await Socket.connect(
         kSetupHotspotGatewayIp,
         80,
-        timeout: const Duration(milliseconds: 600),
+        timeout: const Duration(milliseconds: 1500),
       );
       sock.destroy();
       return true;
@@ -445,6 +462,7 @@ class WifiJoinService {
     </SSIDConfig>
     <connectionType>ESS</connectionType>
     <connectionMode>manual</connectionMode>
+    <autoSwitch>false</autoSwitch>
     <MSM>
         <security>
             <authEncryption>
