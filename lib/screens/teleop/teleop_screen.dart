@@ -1271,7 +1271,16 @@ class _LiveMapSection extends StatelessWidget {
     if (name == null || name.isEmpty || !context.mounted) return;
 
     try {
-      await api.saveCurrentLocation(name);
+      if (telemetry.poseX != null && telemetry.poseY != null) {
+        await api.saveWaypoint(
+          name,
+          x: telemetry.poseX!,
+          y: telemetry.poseY!,
+          theta: telemetry.poseTheta ?? 0.0,
+        );
+      } else {
+        await api.saveCurrentLocation(name);
+      }
       await LocationsController.instance.refresh(api);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

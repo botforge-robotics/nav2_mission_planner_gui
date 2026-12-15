@@ -935,9 +935,28 @@ class SdkApiService {
   Future<Map<String, dynamic>> saveCurrentLocation(
     String name, {
     String type = 'waypoint',
-  }) =>
-      _send('POST', '/api/v1/waypoints/save_current',
-          body: {'name': name, 'type': type});
+    double? x,
+    double? y,
+    double? theta,
+  }) async {
+    final body = <String, dynamic>{
+      'name': name,
+      'type': type,
+      if (x != null && y != null) ...{
+        'x': x,
+        'y': y,
+        'theta': theta ?? 0.0,
+      },
+    };
+    try {
+      return await _send('POST', '/api/v1/waypoints/save_current', body: body);
+    } on SdkApiException catch (e) {
+      if (e.status == 404 || (e.status == 409 && x != null && y != null)) {
+        return _send('POST', '/api/v1/waypoints', body: body);
+      }
+      rethrow;
+    }
+  }
 
   // -- 15-day persistent error & fault logs ----------------------------------
 
