@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../models/fleet_models.dart';
 import '../../providers/connection_provider.dart';
 import '../../providers/fleet_provider.dart';
 import '../../services/robot_discovery_service.dart';
@@ -44,6 +45,7 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
   final _serialController = TextEditingController();
   final _dockController = TextEditingController(text: 'charger_1');
   String? _robotIp;
+  String? _existingRobotId;
 
   String? _selectedFleetId;
   String? _selectedLevelId;
@@ -290,6 +292,7 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
 
   void _selectRobotForCommissioning(DiscoveredRobot robot) {
     setState(() {
+      _existingRobotId = null;
       _nameController.text = robot.name;
       _serialController.text = robot.serial.isNotEmpty ? robot.serial : 'navpro_${robot.ip.replaceAll('.', '_')}';
       _robotIp = robot.ip;
@@ -299,12 +302,30 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
 
   void _selectConnectedRobot(String name, String ip, String? serial) {
     setState(() {
+      _existingRobotId = null;
       _nameController.text = name;
       _serialController.text = (serial != null && serial.isNotEmpty)
           ? serial
           : 'navpro_${ip.replaceAll('.', '_')}';
       _robotIp = ip;
       _currentStep = 1; // Switch to Commission Form
+    });
+  }
+
+  void _selectPendingOrSimRobot(FleetRobotInfo robot) {
+    setState(() {
+      _existingRobotId = robot.id;
+      _nameController.text = robot.name;
+      _serialController.text = robot.serial;
+      _robotIp = null;
+      if (robot.fleetId != null && robot.fleetId!.isNotEmpty) {
+        _selectedFleetId = robot.fleetId;
+      }
+      if (robot.levelId != null && robot.levelId!.isNotEmpty) {
+        _selectedLevelId = robot.levelId;
+        _loadLevelWaypoints(_selectedLevelId);
+      }
+      _currentStep = 1;
     });
   }
 
@@ -321,14 +342,28 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
     final name = _nameController.text.trim();
 
     try {
-      await fleet.createRobot(
-        serial: serial,
-        name: name,
-        fleetId: _selectedFleetId,
-        levelId: _selectedLevelId,
-        dockWaypoint: _dockController.text.trim(),
-        homeWaypoint: _dockController.text.trim(),
-      );
+      if (_existingRobotId != null &&
+          _selectedFleetId != null &&
+          _selectedLevelId != null) {
+        await fleet.commissionRobot(
+          robotId: _existingRobotId!,
+          fleetId: _selectedFleetId!,
+          levelId: _selectedLevelId!,
+          name: name,
+          dockWaypoint: _dockController.text.trim(),
+          homeWaypoint: _dockController.text.trim(),
+          startNav: true,
+        );
+      } else {
+        await fleet.createRobot(
+          serial: serial,
+          name: name,
+          fleetId: _selectedFleetId,
+          levelId: _selectedLevelId,
+          dockWaypoint: _dockController.text.trim(),
+          homeWaypoint: _dockController.text.trim(),
+        );
+      }
 
       // Save IP mapping in fleet provider for direct communications
       if (_robotIp != null && _robotIp!.isNotEmpty) {
@@ -691,6 +726,88 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
           ],
         ),
         const SizedBox(height: 8),
+
+        // Simulation & Pending Server-Registered Robots (no AP mode needed)
+        () {
+          final simOrPending = fleet.robots
+              .where((r) =>
+                  r.isPending ||
+                  r.serial.startsWith('sim_') ||
+                  r.serial.startsWith('gz_'))
+              .toList();
+          if (simOrPending.isEmpty) return const SizedBox.shrink();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Simulation & Pending Robots (Direct Commission)',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+              ),
+              const SizedBox(height: 6),
+              ...simOrPending.map((robot) {
+                final isPending = robot.isPending;
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    side: BorderSide(
+                      color: isPending ? Colors.orange.shade200 : Colors.teal.shade200,
+                    ),
+                  ),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: isPending ? Colors.orange.shade50 : Colors.teal.shade50,
+                      child: Icon(
+                        Icons.memory_rounded,
+                        color: isPending ? Colors.orange.shade700 : Colors.teal.shade700,
+                        size: 20,
+                      ),
+                    ),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            robot.name,
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: isPending ? Colors.orange.shade100 : Colors.teal.shade100,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            isPending ? 'PENDING COMMISSION' : 'SIM ROBOT',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: isPending ? Colors.orange.shade900 : Colors.teal.shade900,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    subtitle: Text(
+                      'Serial: ${robot.serial} • Level: ${robot.levelName ?? "Unassigned"}',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: ElevatedButton(
+                      onPressed: () => _selectPendingOrSimRobot(robot),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.teal,
+                        foregroundColor: Colors.white,
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      child: Text(isPending ? 'Commission' : 'Configure', style: const TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                );
+              }),
+              const SizedBox(height: 10),
+            ],
+          );
+        }(),
 
         // Discovered list (filtering out already commissioned robots)
         () {

@@ -78,6 +78,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   _Phase _phase = _Phase.confirming;
   String? _previousMap;
   String? _error;
+  String? _selectedFleetRobotId;
 
   /// Non-null while a slow mode-switch (cancel → restore previous map, or
   /// finish → stop SLAM + save + switch navigation) is in flight — both can
@@ -137,7 +138,8 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       final fleet = context.read<FleetProvider>();
       if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
         try {
-          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'stop');
+          await fleet.api!.sendRobotMappingCommand(
+              _selectedFleetRobotId ?? fleet.robots.first.id, 'stop');
         } catch (_) {}
         if (!mounted) return;
         context.read<RobotTelemetryProvider>().exitMappingMode();
@@ -198,12 +200,19 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     if (api == null) {
       final fleet = context.read<FleetProvider>();
       if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
+        final targetId = _selectedFleetRobotId ?? fleet.robots.first.id;
+        _selectedFleetRobotId = targetId;
+        final targetName = fleet.robots
+                .where((r) => r.id == targetId)
+                .map((r) => r.name)
+                .firstOrNull ??
+            fleet.robots.first.name;
         setState(() {
-          _busyMessage = 'Starting fleet mapping on ${fleet.robots.first.name}…';
+          _busyMessage = 'Starting fleet mapping on $targetName…';
           _error = null;
         });
         try {
-          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'start');
+          await fleet.api!.sendRobotMappingCommand(targetId, 'start');
           if (!mounted) return;
           setState(() {
             _phase = _Phase.mapping;
@@ -525,7 +534,8 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       final fleet = context.read<FleetProvider>();
       if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
         try {
-          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'stop');
+          await fleet.api!.sendRobotMappingCommand(
+              _selectedFleetRobotId ?? fleet.robots.first.id, 'stop');
         } catch (_) {}
         if (!mounted) return;
         context.read<RobotTelemetryProvider>().exitMappingMode();
@@ -615,7 +625,8 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       final fleet = context.read<FleetProvider>();
       if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
         try {
-          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'stop');
+          await fleet.api!.sendRobotMappingCommand(
+              _selectedFleetRobotId ?? fleet.robots.first.id, 'stop');
         } catch (_) {}
         if (!mounted) return;
         context.read<RobotTelemetryProvider>().exitMappingMode();
@@ -1359,7 +1370,7 @@ class _NameMapDialog extends StatefulWidget {
 
 class _NameMapDialogState extends State<_NameMapDialog> {
   final _controller = TextEditingController();
-  bool _publishToFleet = false;
+  bool _publishToFleet = true;
   String? _selectedLevelId;
 
   @override
