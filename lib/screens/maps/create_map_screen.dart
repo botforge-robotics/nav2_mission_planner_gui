@@ -79,6 +79,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   String? _previousMap;
   String? _error;
   String? _selectedFleetRobotId;
+  String? _selectedFleetLevelName;
 
   /// Non-null while a slow mode-switch (cancel → restore previous map, or
   /// finish → stop SLAM + save + switch navigation) is in flight — both can
@@ -136,15 +137,95 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     final api = _apiFor(ip);
     if (api == null) {
       final fleet = context.read<FleetProvider>();
-      if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
-        try {
-          await fleet.api!.sendRobotMappingCommand(
-              _selectedFleetRobotId ?? fleet.robots.first.id, 'stop');
-        } catch (_) {}
-        if (!mounted) return;
-        context.read<RobotTelemetryProvider>().exitMappingMode();
-        Navigator.of(context).popUntil((route) => route.isFirst);
+      if (!fleet.isFleetMode || fleet.api == null) {
+        if (mounted) {
+          setState(() {
+            _error = 'No robot connected and Fleet Server Mode is disabled.';
+          });
+        }
+        return;
       }
+      if (fleet.robots.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _error = 'No fleet robots available. Start Gazebo or add a robot first.';
+          });
+        }
+        return;
+      }
+      String pickedRobotId = _selectedFleetRobotId ?? fleet.robots.first.id;
+      String? pickedLevel = _selectedFleetLevelName ??
+          (fleet.levels.isNotEmpty ? fleet.levels.first.name : 'L1');
+
+      final ok = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            title: const Text('Select Robot & Floor to Map'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: pickedRobotId,
+                  decoration: const InputDecoration(
+                    labelText: 'Robot',
+                    prefixIcon: Icon(Icons.smart_toy_rounded),
+                  ),
+                  items: fleet.robots.map((r) {
+                    return DropdownMenuItem<String>(
+                      value: r.id,
+                      child: Text('${r.name} (${r.levelName ?? "L1"})'),
+                    );
+                  }).toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlgState(() => pickedRobotId = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                if (fleet.levels.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    initialValue: pickedLevel,
+                    decoration: const InputDecoration(
+                      labelText: 'Target Floor',
+                      prefixIcon: Icon(Icons.layers_rounded),
+                    ),
+                    items: fleet.levels.map((l) {
+                      return DropdownMenuItem<String>(
+                        value: l.name,
+                        child: Text(l.elevation == 0
+                            ? '${l.name} (Ground Floor)'
+                            : '${l.name} (${l.elevation.toStringAsFixed(0)}m)'),
+                      );
+                    }).toList(),
+                    onChanged: (v) => setDlgState(() => pickedLevel = v),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton.icon(
+                onPressed: () => Navigator.pop(ctx, true),
+                icon: const Icon(Icons.map_rounded),
+                label: const Text('Start Mapping'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      if (!mounted) return;
+      if (ok != true) {
+        Navigator.of(context).pop();
+        return;
+      }
+      _selectedFleetRobotId = pickedRobotId;
+      _selectedFleetLevelName = pickedLevel;
+      await _startMapping();
       return;
     }
 
@@ -212,7 +293,11 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
           _error = null;
         });
         try {
-          await fleet.api!.sendRobotMappingCommand(targetId, 'start');
+          await fleet.api!.sendRobotMappingCommand(
+            targetId,
+            'start',
+            levelName: _selectedFleetLevelName,
+          );
           if (!mounted) return;
           setState(() {
             _phase = _Phase.mapping;
