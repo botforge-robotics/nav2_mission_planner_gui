@@ -21,13 +21,15 @@ class FleetSettingsScreen extends StatefulWidget {
 class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
   final _hostController = TextEditingController(text: 'localhost');
   final _portController = TextEditingController(text: '80');
-  bool _fleetEnabled = false;
+  final _userController = TextEditingController(text: 'admin');
+  final _passController = TextEditingController(text: 'navpro-admin');
+  bool _obscurePassword = true;
+  bool _isConnecting = false;
 
   @override
   void initState() {
     super.initState();
     final fleet = context.read<FleetProvider>();
-    _fleetEnabled = widget.fromStartup ? true : fleet.isFleetMode;
     _hostController.text = (fleet.fleetServerHost != null && fleet.fleetServerHost!.isNotEmpty)
         ? fleet.fleetServerHost!
         : 'localhost';
@@ -38,22 +40,45 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
   void dispose() {
     _hostController.dispose();
     _portController.dispose();
+    _userController.dispose();
+    _passController.dispose();
     super.dispose();
   }
 
-  void _saveSettings() {
+  Future<void> _connectAndLogin() async {
     final host = _hostController.text.trim();
-    final port = int.tryParse(_portController.text.trim()) ?? 3000;
+    final port = int.tryParse(_portController.text.trim()) ?? 80;
+    final user = _userController.text.trim();
+    final pass = _passController.text.trim();
     final fleet = context.read<FleetProvider>();
-    fleet.setFleetMode(_fleetEnabled, host: host, port: port);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(_fleetEnabled
-            ? 'Connected to Fleet Server at $host:$port'
-            : 'Switched to Direct Robot Mode'),
-        backgroundColor: Colors.green,
-      ),
-    );
+
+    setState(() => _isConnecting = true);
+    fleet.setFleetMode(true, host: host, port: port);
+
+    final ok = await fleet.login(user, pass);
+    if (!mounted) return;
+    setState(() => _isConnecting = false);
+
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Connected & signed in to Fleet Server at $host:$port'),
+          backgroundColor: Colors.green,
+        ),
+      );
+      if (widget.fromStartup) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const AppShell()),
+        );
+      }
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(fleet.error ?? 'Failed to sign in to $host:$port'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
   }
 
   @override
@@ -85,7 +110,7 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                           Icon(
                             Icons.hub_rounded,
                             size: 28,
-                            color: _fleetEnabled ? Colors.blue : Colors.grey,
+                            color: fleet.isAuthenticated ? Colors.green : Colors.blue,
                           ),
                           const SizedBox(width: 12),
                           const Expanded(
@@ -93,79 +118,117 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Fleet Server Mode',
+                                  'Fleet Server Connection',
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                                 ),
                                 Text(
-                                  'Coordinate multi-robot fleets, multi-floor maps, and NavPro Mini Fleet traffic',
+                                  'Enter Fleet Server host/IP and credentials to connect',
                                   style: TextStyle(fontSize: 12, color: Colors.grey),
                                 ),
                               ],
                             ),
                           ),
-                          Switch(
-                            value: _fleetEnabled,
-                            onChanged: (val) {
-                              setState(() => _fleetEnabled = val);
-                              _saveSettings();
-                            },
-                          ),
-                        ],
-                      ),
-                      if (_fleetEnabled) ...[
-                        const Divider(height: 24),
-                        TextField(
-                          controller: _hostController,
-                          decoration: const InputDecoration(
-                            labelText: 'Fleet Server IP / Hostname',
-                            hintText: 'e.g. 192.168.1.100 or localhost',
-                            prefixIcon: Icon(Icons.dns_rounded),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _portController,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Platform API / Ingress Port',
-                            hintText: '80',
-                            prefixIcon: Icon(Icons.numbers_rounded),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Row(
-                          children: [
-                            ElevatedButton.icon(
-                              onPressed: () {
-                                _fleetEnabled = true;
-                                _saveSettings();
-                                if (widget.fromStartup) {
-                                  Navigator.of(context).pushReplacement(
-                                    MaterialPageRoute(builder: (_) => const AppShell()),
-                                  );
-                                }
-                              },
-                              icon: Icon(widget.fromStartup ? Icons.rocket_launch_rounded : Icons.check_circle_outline),
-                              label: Text(widget.fromStartup ? 'Connect & Open Dashboard' : 'Apply Fleet Config'),
-                            ),
-                            const SizedBox(width: 12),
-                            OutlinedButton.icon(
-                              onPressed: () => _showLoginDialog(context, fleet),
-                              icon: Icon(
-                                fleet.isAuthenticated ? Icons.lock_open_rounded : Icons.lock_outline_rounded,
-                                color: fleet.isAuthenticated ? Colors.green : Colors.orange,
+                          if (fleet.isAuthenticated)
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.green.shade50,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.green.shade200),
                               ),
-                              label: Text(
-                                fleet.isAuthenticated ? 'Authenticated' : 'Sign In',
+                              child: const Text(
+                                'SIGNED IN',
                                 style: TextStyle(
-                                  color: fleet.isAuthenticated ? Colors.green : Colors.orange,
+                                  fontSize: 10,
                                   fontWeight: FontWeight.bold,
+                                  color: Colors.green,
                                 ),
                               ),
                             ),
-                          ],
+                        ],
+                      ),
+                      const Divider(height: 24),
+                      TextField(
+                        controller: _hostController,
+                        decoration: const InputDecoration(
+                          labelText: 'Fleet Server IP / Hostname',
+                          hintText: 'e.g. 192.168.1.100 or localhost',
+                          prefixIcon: Icon(Icons.dns_rounded),
                         ),
-                      ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _portController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Port',
+                          hintText: '80',
+                          prefixIcon: Icon(Icons.numbers_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _userController,
+                        decoration: const InputDecoration(
+                          labelText: 'User ID',
+                          hintText: 'admin',
+                          prefixIcon: Icon(Icons.person_rounded),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _passController,
+                        obscureText: _obscurePassword,
+                        onSubmitted: (_) => _isConnecting ? null : _connectAndLogin(),
+                        decoration: InputDecoration(
+                          labelText: 'Password',
+                          hintText: 'navpro-admin',
+                          prefixIcon: const Icon(Icons.lock_rounded),
+                          suffixIcon: IconButton(
+                            icon: Icon(
+                              _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                            ),
+                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _isConnecting ? null : _connectAndLogin,
+                            icon: _isConnecting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : Icon(widget.fromStartup
+                                    ? Icons.rocket_launch_rounded
+                                    : Icons.login_rounded),
+                            label: Text(
+                              _isConnecting
+                                  ? 'Connecting…'
+                                  : (widget.fromStartup
+                                      ? 'Connect & Open Dashboard'
+                                      : 'Connect & Sign In'),
+                            ),
+                          ),
+                          if (fleet.isAuthenticated) ...[
+                            const SizedBox(width: 12),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                fleet.setFleetMode(true, token: '');
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('Signed out of Fleet Server')),
+                                );
+                              },
+                              icon: const Icon(Icons.logout_rounded, color: Colors.red),
+                              label: const Text('Sign Out', style: TextStyle(color: Colors.red)),
+                            ),
+                          ],
+                        ],
+                      ),
                     ],
                   ),
                 ),
