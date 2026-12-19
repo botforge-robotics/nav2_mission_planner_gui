@@ -81,10 +81,348 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
     }
   }
 
+  Widget _buildConnectionForm(FleetProvider fleet) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(
+              Icons.hub_rounded,
+              size: 26,
+              color: fleet.isAuthenticated ? Colors.green : AppColors.primary,
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Fleet Server Connection',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                  ),
+                  Text(
+                    'Enter Fleet Server host/IP and credentials to connect',
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+            if (fleet.isAuthenticated)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.green.shade200),
+                ),
+                child: const Text(
+                  'SIGNED IN',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.green,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const Divider(height: 24),
+        TextField(
+          controller: _hostController,
+          decoration: const InputDecoration(
+            labelText: 'Fleet Server IP / Hostname',
+            hintText: 'e.g. 192.168.1.100 or localhost',
+            prefixIcon: Icon(Icons.dns_rounded),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _portController,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Port',
+            hintText: '80',
+            prefixIcon: Icon(Icons.numbers_rounded),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _userController,
+          decoration: const InputDecoration(
+            labelText: 'User ID',
+            hintText: 'admin',
+            prefixIcon: Icon(Icons.person_rounded),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _passController,
+          obscureText: _obscurePassword,
+          onSubmitted: (_) => _isConnecting ? null : _connectAndLogin(),
+          decoration: InputDecoration(
+            labelText: 'Password',
+            hintText: 'navpro-admin',
+            prefixIcon: const Icon(Icons.lock_rounded),
+            suffixIcon: IconButton(
+              icon: Icon(
+                _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+              ),
+              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 46,
+                child: ElevatedButton.icon(
+                  onPressed: _isConnecting ? null : _connectAndLogin,
+                  icon: _isConnecting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : Icon(widget.fromStartup
+                          ? Icons.rocket_launch_rounded
+                          : Icons.login_rounded),
+                  label: Text(
+                    _isConnecting
+                        ? 'Connecting…'
+                        : (widget.fromStartup
+                            ? 'Connect & Open Dashboard'
+                            : 'Connect & Sign In'),
+                  ),
+                ),
+              ),
+            ),
+            if (fleet.isAuthenticated) ...[
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: () {
+                  fleet.setFleetMode(true, token: '');
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Signed out of Fleet Server')),
+                  );
+                },
+                icon: const Icon(Icons.logout_rounded, color: Colors.red),
+                label: const Text('Sign Out', style: TextStyle(color: Colors.red)),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStartupHeroShowcase(bool compact) {
+    return Container(
+      padding: EdgeInsets.all(compact ? 24 : 36),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF0F172A), Color(0xFF1E293B), Color(0xFF0F3460)],
+        ),
+        borderRadius: compact
+            ? const BorderRadius.vertical(top: Radius.circular(20))
+            : const BorderRadius.horizontal(left: Radius.circular(20)),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Image.asset(
+            'assets/botforgeWhite-V.png',
+            height: 30,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+          SizedBox(height: compact ? 16 : 28),
+          Center(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  width: compact ? 150 : 210,
+                  height: compact ? 150 : 210,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [
+                        Colors.cyanAccent.withValues(alpha: 0.22),
+                        Colors.blue.withValues(alpha: 0.05),
+                        Colors.transparent,
+                      ],
+                    ),
+                  ),
+                ),
+                Image.asset(
+                  'assets/robot_photo.png',
+                  height: compact ? 140 : 195,
+                  fit: BoxFit.contain,
+                ),
+                Positioned(
+                  right: 0,
+                  bottom: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                    ),
+                    child: Image.asset(
+                      'assets/desktopDock.png',
+                      height: compact ? 40 : 54,
+                      fit: BoxFit.contain,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          SizedBox(height: compact ? 16 : 28),
+          const Text(
+            'NavPro Mini Fleet',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Multi-floor autonomous fleet orchestration, SLAM mapping, traffic lanes, and live telemetry.',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.78),
+              fontSize: 13,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              _featurePill(Icons.layers_rounded, 'Multi-Floor RMF'),
+              _featurePill(Icons.ev_station_rounded, 'Auto-Docking'),
+              _featurePill(Icons.sensors_rounded, 'Live Telemetry'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _featurePill(IconData icon, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: Colors.cyanAccent),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer<FleetProvider>(
       builder: (context, fleet, _) {
+        if (widget.fromStartup) {
+          final wide = MediaQuery.sizeOf(context).width >= 820;
+          return Scaffold(
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                Container(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF090D16), Color(0xFF131C2E), Color(0xFF0B192C)],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: -60,
+                  bottom: -40,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: 0.08,
+                      child: Image.asset(
+                        'assets/robot_photo.png',
+                        height: 440,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                ),
+                SafeArea(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: wide ? 920 : 480),
+                        child: Material(
+                          elevation: 18,
+                          shadowColor: Colors.black54,
+                          borderRadius: BorderRadius.circular(20),
+                          clipBehavior: Clip.antiAlias,
+                          color: Theme.of(context).cardColor,
+                          child: wide
+                              ? IntrinsicHeight(
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      Expanded(flex: 5, child: _buildStartupHeroShowcase(false)),
+                                      Expanded(
+                                        flex: 6,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(32),
+                                          child: Center(child: _buildConnectionForm(fleet)),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _buildStartupHeroShowcase(true),
+                                    Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: _buildConnectionForm(fleet),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+
         return Scaffold(
           appBar: AppBar(
             title: const Text('NavPro Mini Fleet Management'),
@@ -101,136 +439,8 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
             children: [
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.hub_rounded,
-                            size: 28,
-                            color: fleet.isAuthenticated ? Colors.green : Colors.blue,
-                          ),
-                          const SizedBox(width: 12),
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Fleet Server Connection',
-                                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                                ),
-                                Text(
-                                  'Enter Fleet Server host/IP and credentials to connect',
-                                  style: TextStyle(fontSize: 12, color: Colors.grey),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (fleet.isAuthenticated)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.green.shade50,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: Colors.green.shade200),
-                              ),
-                              child: const Text(
-                                'SIGNED IN',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.green,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const Divider(height: 24),
-                      TextField(
-                        controller: _hostController,
-                        decoration: const InputDecoration(
-                          labelText: 'Fleet Server IP / Hostname',
-                          hintText: 'e.g. 192.168.1.100 or localhost',
-                          prefixIcon: Icon(Icons.dns_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _portController,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Port',
-                          hintText: '80',
-                          prefixIcon: Icon(Icons.numbers_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _userController,
-                        decoration: const InputDecoration(
-                          labelText: 'User ID',
-                          hintText: 'admin',
-                          prefixIcon: Icon(Icons.person_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _passController,
-                        obscureText: _obscurePassword,
-                        onSubmitted: (_) => _isConnecting ? null : _connectAndLogin(),
-                        decoration: InputDecoration(
-                          labelText: 'Password',
-                          hintText: 'navpro-admin',
-                          prefixIcon: const Icon(Icons.lock_rounded),
-                          suffixIcon: IconButton(
-                            icon: Icon(
-                              _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
-                            ),
-                            onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          ElevatedButton.icon(
-                            onPressed: _isConnecting ? null : _connectAndLogin,
-                            icon: _isConnecting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : Icon(widget.fromStartup
-                                    ? Icons.rocket_launch_rounded
-                                    : Icons.login_rounded),
-                            label: Text(
-                              _isConnecting
-                                  ? 'Connecting…'
-                                  : (widget.fromStartup
-                                      ? 'Connect & Open Dashboard'
-                                      : 'Connect & Sign In'),
-                            ),
-                          ),
-                          if (fleet.isAuthenticated) ...[
-                            const SizedBox(width: 12),
-                            OutlinedButton.icon(
-                              onPressed: () {
-                                fleet.setFleetMode(true, token: '');
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Signed out of Fleet Server')),
-                                );
-                              },
-                              icon: const Icon(Icons.logout_rounded, color: Colors.red),
-                              label: const Text('Sign Out', style: TextStyle(color: Colors.red)),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
+                  padding: const EdgeInsets.all(20),
+                  child: _buildConnectionForm(fleet),
                 ),
               ),
 
@@ -793,100 +1003,6 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                 },
               )
             : null,
-      ),
-    );
-  }
-
-  void _showLoginDialog(BuildContext context, FleetProvider fleet) {
-    final userCtrl = TextEditingController(text: 'admin');
-    final passCtrl = TextEditingController(text: 'navpro-admin');
-    bool obscure = true;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Row(
-            children: const [
-              Icon(Icons.lock_rounded, color: Colors.blue),
-              SizedBox(width: 8),
-              Text('Fleet Server Sign In'),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Authenticate with platform-api credentials to acquire a Bearer token.',
-                style: TextStyle(fontSize: 13, color: Colors.grey),
-              ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: userCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Username',
-                  hintText: 'admin',
-                  prefixIcon: Icon(Icons.person_rounded),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: passCtrl,
-                obscureText: obscure,
-                decoration: InputDecoration(
-                  labelText: 'Password',
-                  hintText: 'navpro-admin',
-                  prefixIcon: const Icon(Icons.password_rounded),
-                  suffixIcon: IconButton(
-                    icon: Icon(obscure ? Icons.visibility_rounded : Icons.visibility_off_rounded),
-                    onPressed: () => setDialogState(() => obscure = !obscure),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            if (fleet.isAuthenticated)
-              TextButton(
-                onPressed: () {
-                  fleet.setFleetMode(fleet.isFleetMode, token: '');
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Signed out of Fleet Server')),
-                  );
-                },
-                child: const Text('Sign Out', style: TextStyle(color: Colors.red)),
-              ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () async {
-                final nav = Navigator.of(ctx);
-                final scaffold = ScaffoldMessenger.of(context);
-                final success = await fleet.login(userCtrl.text.trim(), passCtrl.text.trim());
-                if (success) {
-                  nav.pop();
-                  scaffold.showSnackBar(
-                    const SnackBar(
-                      content: Text('Successfully authenticated with Fleet Server!'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                } else {
-                  scaffold.showSnackBar(
-                    SnackBar(
-                      content: Text('Login failed: ${fleet.error ?? "Invalid credentials"}'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              },
-              child: const Text('Sign In'),
-            ),
-          ],
-        ),
       ),
     );
   }
