@@ -36,7 +36,8 @@ class _SplashScreenState extends State<SplashScreen> {
     // Always start in Fleet Mode (or Fleet Server config screen) — no AP setup gate.
     final hasFleet = saved != null &&
         saved.isFleetMode &&
-        (saved.fleetServerHost != null && saved.fleetServerHost!.isNotEmpty);
+        (saved.fleetServerHost != null && saved.fleetServerHost!.isNotEmpty) &&
+        (saved.fleetAuthToken != null && saved.fleetAuthToken!.isNotEmpty);
 
     final destination = hasFleet
         ? const AppShell()

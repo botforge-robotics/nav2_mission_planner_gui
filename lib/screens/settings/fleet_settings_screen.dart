@@ -129,92 +129,131 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
           ],
         ),
         const Divider(height: 24),
-        TextField(
-          controller: _hostController,
-          decoration: const InputDecoration(
-            labelText: 'Fleet Server IP / Hostname',
-            hintText: 'e.g. 192.168.1.100 or localhost',
-            prefixIcon: Icon(Icons.dns_rounded),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _portController,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Port',
-            hintText: '80',
-            prefixIcon: Icon(Icons.numbers_rounded),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _userController,
-          decoration: const InputDecoration(
-            labelText: 'User ID',
-            hintText: 'admin',
-            prefixIcon: Icon(Icons.person_rounded),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _passController,
-          obscureText: _obscurePassword,
-          onSubmitted: (_) => _isConnecting ? null : _connectAndLogin(),
-          decoration: InputDecoration(
-            labelText: 'Password',
-            hintText: 'navpro-admin',
-            prefixIcon: const Icon(Icons.lock_rounded),
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
-              ),
-              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+        if (fleet.isAuthenticated) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.green.shade50,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.green.shade200),
             ),
-          ),
-        ),
-        const SizedBox(height: 20),
-        Row(
-          children: [
-            Expanded(
-              child: SizedBox(
-                height: 46,
-                child: ElevatedButton.icon(
-                  onPressed: _isConnecting ? null : _connectAndLogin,
-                  icon: _isConnecting
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : Icon(widget.fromStartup
-                          ? Icons.rocket_launch_rounded
-                          : Icons.login_rounded),
-                  label: Text(
-                    _isConnecting
-                        ? 'Connecting…'
-                        : (widget.fromStartup
-                            ? 'Connect & Open Dashboard'
-                            : 'Connect & Sign In'),
+            child: Row(
+              children: [
+                const Icon(Icons.check_circle_rounded, color: Colors.green, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Connected to Fleet Server',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.green),
+                      ),
+                      Text(
+                        '${fleet.fleetServerHost ?? _hostController.text}:${fleet.fleetServerPort}',
+                        style: TextStyle(fontSize: 12, color: Colors.green.shade800),
+                      ),
+                    ],
                   ),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 46,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: Colors.red.shade300),
+              ),
+              onPressed: () {
+                fleet.setFleetMode(false, token: '');
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Signed out of Fleet Server')),
+                );
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(
+                    builder: (_) => const FleetSettingsScreen(fromStartup: true),
+                  ),
+                  (_) => false,
+                );
+              },
+              icon: const Icon(Icons.logout_rounded, color: Colors.red),
+              label: const Text(
+                'Sign Out',
+                style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
               ),
             ),
-            if (fleet.isAuthenticated) ...[
-              const SizedBox(width: 12),
-              OutlinedButton.icon(
-                onPressed: () {
-                  fleet.setFleetMode(true, token: '');
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Signed out of Fleet Server')),
-                  );
-                },
-                icon: const Icon(Icons.logout_rounded, color: Colors.red),
-                label: const Text('Sign Out', style: TextStyle(color: Colors.red)),
+          ),
+        ] else ...[
+          TextField(
+            controller: _hostController,
+            decoration: const InputDecoration(
+              labelText: 'Fleet Server IP / Hostname',
+              hintText: 'e.g. 192.168.1.100 or localhost',
+              prefixIcon: Icon(Icons.dns_rounded),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _portController,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Port',
+              hintText: '80',
+              prefixIcon: Icon(Icons.numbers_rounded),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _userController,
+            decoration: const InputDecoration(
+              labelText: 'User ID',
+              hintText: 'admin',
+              prefixIcon: Icon(Icons.person_rounded),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _passController,
+            obscureText: _obscurePassword,
+            onSubmitted: (_) => _isConnecting ? null : _connectAndLogin(),
+            decoration: InputDecoration(
+              labelText: 'Password',
+              hintText: 'navpro-admin',
+              prefixIcon: const Icon(Icons.lock_rounded),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility_rounded : Icons.visibility_off_rounded,
+                ),
+                onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
               ),
-            ],
-          ],
-        ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 46,
+            child: ElevatedButton.icon(
+              onPressed: _isConnecting ? null : _connectAndLogin,
+              icon: _isConnecting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : Icon(widget.fromStartup
+                      ? Icons.rocket_launch_rounded
+                      : Icons.login_rounded),
+              label: Text(
+                _isConnecting
+                    ? 'Connecting…'
+                    : (widget.fromStartup
+                        ? 'Connect & Open Dashboard'
+                        : 'Connect & Sign In'),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
