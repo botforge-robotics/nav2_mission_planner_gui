@@ -625,8 +625,8 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
         ),
         const SizedBox(height: 16),
 
-        // 1. Currently Connected Robot (Direct mode) - only if NOT already commissioned
-        if (connectedRobot != null) ...[
+        // 1. Currently Connected Robot (Direct mode) - only if actually connected & NOT already commissioned
+        if (connectedRobot != null && context.read<ConnectionProvider>().isConnected) ...[
           () {
             final isAlreadyCommissioned = fleet.robots.any(
               (r) => (fleet.getRobotIp(r.id) == connectedRobot.ip) ||
