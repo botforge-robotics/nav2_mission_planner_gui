@@ -336,6 +336,26 @@ class FleetApiService {
     await _post('/api/v1/site/reload-traffic-editor');
   }
 
+  // --- Fleet Mapping & Mode Control ---
+  Future<Map<String, dynamic>> sendRobotMappingCommand(
+    String robotId,
+    String action, {
+    String? mapName,
+    String? levelName,
+  }) async {
+    final res = await _post('/api/v1/robots/$robotId/mapping', body: {
+      'action': action,
+      if (mapName != null) 'mapName': mapName,
+      if (levelName != null) 'levelName': levelName,
+    });
+    return res as Map<String, dynamic>? ?? {};
+  }
+
+  Future<Map<String, dynamic>> getRobotMappingStatus(String robotId) async {
+    final res = await _get('/api/v1/robots/$robotId/mapping/status');
+    return res as Map<String, dynamic>? ?? {};
+  }
+
   // --- Workflows & RMF Tasks ---
   Future<List<Map<String, dynamic>>> getWorkflows() async {
     final res = await _get('/api/v1/workflows');

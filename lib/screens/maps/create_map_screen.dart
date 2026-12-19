@@ -133,7 +133,18 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   Future<void> _confirmStart() async {
     final ip = _getRobotIp();
     final api = _apiFor(ip);
-    if (api == null) return;
+    if (api == null) {
+      final fleet = context.read<FleetProvider>();
+      if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
+        try {
+          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'stop');
+        } catch (_) {}
+        if (!mounted) return;
+        context.read<RobotTelemetryProvider>().exitMappingMode();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
 
     // Remember what's currently running so Cancel can restore it.
     try {
@@ -185,6 +196,28 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     final ip = _getRobotIp();
     final api = _apiFor(ip);
     if (api == null) {
+      final fleet = context.read<FleetProvider>();
+      if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
+        setState(() {
+          _busyMessage = 'Starting fleet mapping on ${fleet.robots.first.name}…';
+          _error = null;
+        });
+        try {
+          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'start');
+          if (!mounted) return;
+          setState(() {
+            _phase = _Phase.mapping;
+            _busyMessage = null;
+          });
+        } catch (e) {
+          if (!mounted) return;
+          setState(() {
+            _busyMessage = null;
+            _error = 'Fleet mapping start failed: $e';
+          });
+        }
+        return;
+      }
       setState(() {
         _busyMessage = null;
         _error = 'Robot IP address not found. Please ensure robot is connected.';
@@ -488,7 +521,18 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     _mappingStartRy = null;
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
-    if (api == null) return;
+    if (api == null) {
+      final fleet = context.read<FleetProvider>();
+      if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
+        try {
+          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'stop');
+        } catch (_) {}
+        if (!mounted) return;
+        context.read<RobotTelemetryProvider>().exitMappingMode();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
     final prevMap = (_previousMap != null &&
             _previousMap != 'default' &&
             _previousMap!.trim().isNotEmpty)
@@ -567,7 +611,18 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   Future<void> _save(String name, {required bool overwrite}) async {
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
-    if (api == null) return;
+    if (api == null) {
+      final fleet = context.read<FleetProvider>();
+      if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
+        try {
+          await fleet.api!.sendRobotMappingCommand(fleet.robots.first.id, 'stop');
+        } catch (_) {}
+        if (!mounted) return;
+        context.read<RobotTelemetryProvider>().exitMappingMode();
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+      return;
+    }
     setState(() {
       _busyMessage =
           'Saving "$name" and switching navigation onto it — this can take a few minutes…';
