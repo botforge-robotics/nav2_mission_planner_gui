@@ -7,11 +7,16 @@ class FleetRobotInfo {
   final String id;
   final String name;
   final String serial;
-  final String status; // 'pending', 'active', 'retired'
+  final String status; // 'unprovisioned', 'pending', 'active', 'maintenance', 'retired'
   final String? fleet;
   final String? fleetId;
   final String? levelId;
   final String? levelName;
+  final String modelId;
+  final String driveType;
+  final double footprintRadius;
+  final List<List<double>>? footprintPolygon;
+  final List<String> capabilities;
   final String? dockWaypoint;
   final String? homeWaypoint;
   final double? batteryPercent;
@@ -32,6 +37,11 @@ class FleetRobotInfo {
     this.fleetId,
     this.levelId,
     this.levelName,
+    this.modelId = 'navpro_mini',
+    this.driveType = 'differential',
+    this.footprintRadius = 0.165,
+    this.footprintPolygon,
+    this.capabilities = const [],
     this.dockWaypoint,
     this.homeWaypoint,
     this.batteryPercent,
@@ -45,6 +55,33 @@ class FleetRobotInfo {
   });
 
   factory FleetRobotInfo.fromJson(Map<String, dynamic> json) {
+    final health = json['health'] is Map<String, dynamic>
+        ? json['health'] as Map<String, dynamic>
+        : null;
+    final state = json['state'] is Map<String, dynamic>
+        ? json['state'] as Map<String, dynamic>
+        : null;
+    final pose = json['pose'] is Map<String, dynamic>
+        ? json['pose'] as Map<String, dynamic>
+        : null;
+
+    List<List<double>>? parsedPolygon;
+    final rawPoly = json['footprintPolygon'];
+    if (rawPoly is List) {
+      final pts = <List<double>>[];
+      for (final p in rawPoly) {
+        if (p is List && p.length >= 2 && p[0] is num && p[1] is num) {
+          pts.add([(p[0] as num).toDouble(), (p[1] as num).toDouble()]);
+        }
+      }
+      if (pts.length >= 3) parsedPolygon = pts;
+    }
+
+    final rawCaps = json['capabilities'];
+    final caps = rawCaps is List
+        ? rawCaps.map((e) => e.toString()).toList()
+        : const <String>[];
+
     return FleetRobotInfo(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? json['serial'] as String? ?? 'Unnamed Robot',
@@ -54,16 +91,29 @@ class FleetRobotInfo {
       fleetId: json['fleetId'] as String?,
       levelId: json['levelId'] as String?,
       levelName: json['levelName'] as String?,
+      modelId: (json['modelId'] as String?)?.isNotEmpty == true
+          ? json['modelId'] as String
+          : 'navpro_mini',
+      driveType: (json['driveType'] as String?)?.isNotEmpty == true
+          ? json['driveType'] as String
+          : 'differential',
+      footprintRadius: (json['footprintRadius'] as num?)?.toDouble() ?? 0.165,
+      footprintPolygon: parsedPolygon,
+      capabilities: caps,
       dockWaypoint: json['dockWaypoint'] as String?,
       homeWaypoint: json['homeWaypoint'] as String?,
       batteryPercent: (json['battery'] as num?)?.toDouble() ??
           (json['batteryPercent'] as num?)?.toDouble() ??
-          (json['state']?['battery'] as num?)?.toDouble(),
-      navMode: json['navMode'] as String? ?? json['mode'] as String?,
-      isTaskReady: json['isTaskReady'] == true || json['taskReady'] == true,
-      x: (json['pose']?['x'] as num?)?.toDouble() ?? (json['x'] as num?)?.toDouble(),
-      y: (json['pose']?['y'] as num?)?.toDouble() ?? (json['y'] as num?)?.toDouble(),
-      yaw: (json['pose']?['yaw'] as num?)?.toDouble() ?? (json['yaw'] as num?)?.toDouble(),
+          (state?['battery'] as num?)?.toDouble(),
+      navMode: json['navMode'] as String? ??
+          health?['navMode'] as String? ??
+          json['mode'] as String?,
+      isTaskReady: json['isTaskReady'] == true ||
+          json['taskReady'] == true ||
+          health?['readyForTasks'] == true,
+      x: (pose?['x'] as num?)?.toDouble() ?? (json['x'] as num?)?.toDouble(),
+      y: (pose?['y'] as num?)?.toDouble() ?? (json['y'] as num?)?.toDouble(),
+      yaw: (pose?['yaw'] as num?)?.toDouble() ?? (json['yaw'] as num?)?.toDouble(),
       ip: _extractIp(json['ip'], json['serial']),
       lastSeen: json['lastSeen'] != null ? DateTime.tryParse(json['lastSeen'].toString()) : null,
     );
@@ -86,7 +136,7 @@ class FleetRobotInfo {
     return null;
   }
 
-  bool get isPending => status == 'pending';
+  bool get isPending => status == 'pending' || status == 'unprovisioned';
   bool get isActive => status == 'active';
   bool get isCharging => navMode == 'CHARGING' || status == 'charging';
 }
