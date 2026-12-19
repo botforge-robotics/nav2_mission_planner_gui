@@ -170,7 +170,7 @@ const _draftConeRadius = 20.0;
 class OccupancyGridView extends StatefulWidget {
   const OccupancyGridView({
     super.key,
-    required this.ros2,
+    this.ros2,
     this.interactive = false,
     this.showRobot = true,
     this.showDock = false,
@@ -236,6 +236,7 @@ class OccupancyGridView extends StatefulWidget {
     this.onGridChanged,
     this.onGlobalCostmapChanged,
     this.draftMarkerColor,
+    this.overrideGrid,
     this.mapName,
     this.robotRadius = GoalPoseValidator.robotRadiusMeters,
     this.newsCompassAlignment = Alignment.bottomRight,
@@ -280,7 +281,7 @@ class OccupancyGridView extends StatefulWidget {
   }
 
 
-  final Ros2 ros2;
+  final Ros2? ros2;
   final bool interactive;
   final bool showRobot;
 
@@ -429,6 +430,7 @@ class OccupancyGridView extends StatefulWidget {
   final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
   final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
   final Color? draftMarkerColor;
+  final nav_msgs.OccupancyGrid? overrideGrid;
 
   @override
 
@@ -455,7 +457,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
 
   Future<void> _loadNorthYaw() async {
     if (widget.isMapping || widget.northYawRad != null) return;
-    final rawUrl = widget.ros2.url?.toString();
+    final rawUrl = widget.ros2?.url?.toString();
     if (rawUrl == null || rawUrl.isEmpty) return;
     final host = Uri.tryParse(rawUrl)?.host;
     if (host == null || host.isEmpty) return;
@@ -752,7 +754,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       _cachedMapName = expectedMap;
     }
 
-    if (widget.isMapping) {
+    if (widget.overrideGrid != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.overrideGrid != null) {
+          _onGrid(widget.overrideGrid!);
+        }
+      });
+    } else if (widget.isMapping) {
       _cachedGrid = null;
       _cachedImage = null;
       _cachedMapName = null;
@@ -776,7 +784,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // high zoom instead of staying a legible, constant-size "you are here".
     _controller.addListener(_onViewTransformChanged);
     _subscribeAll();
-    if (widget.isMapping) {
+    if (widget.overrideGrid != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.overrideGrid != null) {
+          _onGrid(widget.overrideGrid!);
+        }
+      });
+    } else if (widget.isMapping) {
       // slam_toolbox takes 2-4s to boot after entering mapping mode; if /map
       // was subscribed before slam_toolbox advertised it, re-subscribe so
       // rosbridge binds to the new publisher without reopening the GUI.
@@ -864,10 +878,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   }
 
   void _subscribeMap() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _mapSub = Subscriber<nav_msgs.OccupancyGrid>(
       name: '/map',
       type: nav_msgs.OccupancyGrid().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: nav_msgs.OccupancyGrid(),
       // map_server/slam_toolbox latch /map as TRANSIENT_LOCAL — without this
       // a subscriber that (re)joins after the one-time publish never gets it.
@@ -894,7 +910,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     if (widget.isMapping) return; // In live mapping, ROS2 /map topic is the source of truth; avoid stale HTTP map cache
     if (!force && _grid != null && !_isPlaceholderGrid) return;
     try {
-      final ros2Url = widget.ros2.url?.toString();
+      final ros2Url = widget.ros2?.url?.toString();
       if (ros2Url == null || ros2Url.isEmpty) return;
       final uri = Uri.tryParse(ros2Url);
       final host = uri?.host;
@@ -952,12 +968,14 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   }
 
   Future<void> _fetchMapViaService({bool force = false}) async {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     if (!force && _grid != null && !_isPlaceholderGrid) return;
     try {
       // 1. First query standard Nav2 map server service /map_server/map
       var client = ServiceClient<nav_msgs_srv.GetMap, nav_msgs_srv.GetMapRequest,
           nav_msgs_srv.GetMapResponse>(
-        ros2: widget.ros2,
+        ros2: ros2,
         name: '/map_server/map',
         type: nav_msgs_srv.GetMap().fullType,
         serviceType: nav_msgs_srv.GetMap(),
@@ -971,7 +989,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         client.dispose();
         client = ServiceClient<nav_msgs_srv.GetMap, nav_msgs_srv.GetMapRequest,
             nav_msgs_srv.GetMapResponse>(
-          ros2: widget.ros2,
+          ros2: ros2,
           name: '/map',
           type: nav_msgs_srv.GetMap().fullType,
           serviceType: nav_msgs_srv.GetMap(),
@@ -1057,10 +1075,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   }
 
   void _subscribeRobot() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _poseSub = Subscriber<geometry_msgs.PoseWithCovarianceStamped>(
       name: '/amcl_pose',
       type: geometry_msgs.PoseWithCovarianceStamped().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: geometry_msgs.PoseWithCovarianceStamped(),
       // AMCL publishes /amcl_pose with TRANSIENT_LOCAL durability — without
       // matching durability, a reconnecting or stationary subscriber never
@@ -1075,7 +1095,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     _slamPoseSub = Subscriber<geometry_msgs.PoseWithCovarianceStamped>(
       name: '/pose',
       type: geometry_msgs.PoseWithCovarianceStamped().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: geometry_msgs.PoseWithCovarianceStamped(),
       callback: (msg) {
         if (!mounted) return;
@@ -1086,7 +1106,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     _odomSub = Subscriber<nav_msgs.Odometry>(
       name: '/odom',
       type: nav_msgs.Odometry().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: nav_msgs.Odometry(),
       qos: const {'reliability': 'best_effort'},
       callback: (msg) {
@@ -1110,10 +1130,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   }
 
   void _subscribeDock() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _dockSub = Subscriber<geometry_msgs.PoseStamped>(
       name: '/dock_pose',
       type: geometry_msgs.PoseStamped().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: geometry_msgs.PoseStamped(),
       qos: const {'durability': 'transient_local'},
       callback: (msg) {
@@ -1123,10 +1145,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   }
 
   void _subscribePath() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _pathSub = Subscriber<nav_msgs.Path>(
       name: '/plan',
       type: nav_msgs.Path().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: nav_msgs.Path(),
       callback: (msg) {
         if (!mounted) return;
@@ -1140,31 +1164,37 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   }
 
   void _subscribeGlobalCostmap() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _globalCostmapSub = Subscriber<nav_msgs.OccupancyGrid>(
       name: '/global_costmap/costmap',
       type: nav_msgs.OccupancyGrid().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: nav_msgs.OccupancyGrid(),
       callback: (grid) => _onCostmap(grid, isGlobal: true),
     );
   }
 
   void _subscribeLocalCostmap() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _localCostmapSub = Subscriber<nav_msgs.OccupancyGrid>(
       name: '/local_costmap/costmap',
       type: nav_msgs.OccupancyGrid().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: nav_msgs.OccupancyGrid(),
       callback: (grid) => _onCostmap(grid, isGlobal: false),
     );
   }
 
   void _subscribeScan() {
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _scanSub?.unsubscribe();
     _scanSub = Subscriber<sensor_msgs.LaserScan>(
       name: widget.laserScanTopic,
       type: sensor_msgs.LaserScan().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: sensor_msgs.LaserScan(),
       callback: (msg) {
         if (mounted) setState(() => _scan = msg);
@@ -1176,11 +1206,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // See the class doc: the local costmap is in `odom`, not `map` — this
     // is what lets _drawCostmapLayer place it correctly instead of
     // assuming the two frames are always identical.
+    final ros2 = widget.ros2;
+    if (ros2 == null) return;
     _tfSub?.unsubscribe();
     _tfSub = Subscriber<tf2_msgs.TFMessage>(
       name: '/tf',
       type: tf2_msgs.TFMessage().fullType,
-      ros2: widget.ros2,
+      ros2: ros2,
       prototype: tf2_msgs.TFMessage(),
       callback: _onTf,
     );
@@ -1208,13 +1240,23 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   @override
   void didUpdateWidget(covariant OccupancyGridView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.overrideGrid != oldWidget.overrideGrid &&
+        widget.overrideGrid != null) {
+      _onGrid(widget.overrideGrid!);
+    }
     if (widget.isMapping != oldWidget.isMapping) {
       _cachedGrid = null;
       _cachedImage = null;
       _grid = null;
       _image = null;
       _isPlaceholderGrid = false;
-      if (widget.isMapping) {
+      if (widget.overrideGrid != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.overrideGrid != null) {
+          _onGrid(widget.overrideGrid!);
+        }
+      });
+    } else if (widget.isMapping) {
         _initMappingPlaceholderGrid();
       }
       _resubscribeMap();

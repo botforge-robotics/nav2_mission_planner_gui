@@ -47,6 +47,34 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
 
   String? _selectedFleetId;
   String? _selectedLevelId;
+  List<String> _levelDockWaypoints = const [];
+
+  Future<void> _loadLevelWaypoints(String? levelId) async {
+    if (levelId == null || levelId.isEmpty) {
+      if (mounted) setState(() => _levelDockWaypoints = const []);
+      return;
+    }
+    final api = context.read<FleetProvider>().api;
+    if (api == null) return;
+    try {
+      var wps = await api.getLevelWaypoints(levelId, parkingOnly: true);
+      if (wps.isEmpty) {
+        wps = await api.getLevelWaypoints(levelId);
+      }
+      final names = wps
+          .map((w) => (w['name'] as String?)?.trim() ?? '')
+          .where((n) => n.isNotEmpty)
+          .toSet()
+          .toList();
+      if (!mounted || _selectedLevelId != levelId) return;
+      setState(() {
+        _levelDockWaypoints = names;
+        if (names.isNotEmpty && !names.contains(_dockController.text.trim())) {
+          _dockController.text = names.first;
+        }
+      });
+    } catch (_) {}
+  }
   bool _isSubmitting = false;
   String? _errorMessage;
 
@@ -71,6 +99,7 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
     }
     if (fleet.levels.isNotEmpty) {
       _selectedLevelId = fleet.levels.first.id;
+      _loadLevelWaypoints(_selectedLevelId);
     }
 
     _startNetworkScan();
@@ -911,7 +940,10 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
             items: fleet.levels.map((l) {
               return DropdownMenuItem(value: l.id, child: Text(l.name));
             }).toList(),
-            onChanged: (val) => setState(() => _selectedLevelId = val),
+            onChanged: (val) {
+              setState(() => _selectedLevelId = val);
+              _loadLevelWaypoints(val);
+            },
             validator: (v) => v == null ? 'Please select a floor level' : null,
           ),
           const SizedBox(height: 12),
@@ -923,6 +955,20 @@ class _AddFleetRobotDialogState extends State<AddFleetRobotDialog> {
               prefixIcon: Icon(Icons.battery_charging_full_rounded),
             ),
           ),
+          if (_levelDockWaypoints.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: _levelDockWaypoints
+                  .map((wp) => ActionChip(
+                        label: Text(wp, style: const TextStyle(fontSize: 11)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() => _dockController.text = wp),
+                      ))
+                  .toList(),
+            ),
+          ],
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(12),

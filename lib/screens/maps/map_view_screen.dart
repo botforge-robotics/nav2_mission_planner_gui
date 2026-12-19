@@ -11,6 +11,7 @@ import '../../providers/fleet_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
 import '../../services/active_map_controller.dart';
 import '../../services/dock_pose_controller.dart';
+import '../../services/fleet_level_map_loader.dart';
 import '../../services/locations_controller.dart';
 import '../../services/map_layers_controller.dart';
 import '../../services/sdk_api_service.dart';
@@ -88,7 +89,33 @@ class _MapViewScreenState extends State<MapViewScreen> {
   ({double x, double y, double theta})? _dockPose;
   ({double x, double y, double theta})? _standoffPose;
   nav_msgs.OccupancyGrid? _activeGrid;
+  nav_msgs.OccupancyGrid? _fleetLevelGrid;
+  String? _loadedFleetLevelId;
   Matrix4? _fittedMatrix;
+
+  Future<void> _syncFleetLevelGrid(FleetProvider fleet) async {
+    if (!fleet.isFleetMode) {
+      if (_fleetLevelGrid != null || _loadedFleetLevelId != null) {
+        setState(() {
+          _fleetLevelGrid = null;
+          _loadedFleetLevelId = null;
+        });
+      }
+      return;
+    }
+    final level = fleet.selectedLevel;
+    if (level == null || level.id == _loadedFleetLevelId) return;
+    _loadedFleetLevelId = level.id;
+    final grid = await FleetLevelMapLoader.loadLevelGrid(fleet, level);
+    if (!mounted || fleet.selectedLevelId != level.id) return;
+    if (grid != null) {
+      setState(() {
+        _fleetLevelGrid = grid;
+        _activeGrid = grid;
+      });
+      _fitMapToViewport(grid);
+    }
+  }
 
   SdkApiService? _api;
 
@@ -1620,6 +1647,11 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final api = _apiFor(connection.robot?.ip);
     final fleet = context.watch<FleetProvider>();
     final isDesktop = Breakpoints.of(context) == DeviceClass.desktop;
+    if (fleet.isFleetMode && fleet.selectedLevelId != _loadedFleetLevelId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncFleetLevelGrid(fleet);
+      });
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -1700,6 +1732,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         );
                       } else if (newLevelId != null) {
                         fleet.selectLevel(newLevelId);
+                        _syncFleetLevelGrid(fleet);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text('Switched to Level: ${fleet.selectedLevel?.name}'),
@@ -1742,7 +1775,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
           ),
         ],
       ),
-      body: ros2 == null
+      body: (ros2 == null && !(fleet.isFleetMode && _fleetLevelGrid != null))
           ? const Center(child: Text('Not connected.'))
           : isDesktop
               ? Row(
@@ -1768,6 +1801,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                   child: OccupancyGridView(
                                     ros2: ros2,
                                     mapName: _activeMapName,
+                                    overrideGrid: fleet.isFleetMode ? _fleetLevelGrid : null,
                                     interactive: true,
                                     showDock:
                                         visibleLayers.contains(MapLayer.dock),
@@ -2126,6 +2160,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                             child: OccupancyGridView(
                               ros2: ros2,
                               mapName: _activeMapName,
+                              overrideGrid: fleet.isFleetMode ? _fleetLevelGrid : null,
                               interactive: true,
                               showDock: visibleLayers.contains(MapLayer.dock),
                               showPath: visibleLayers.contains(MapLayer.path),

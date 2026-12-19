@@ -9,6 +9,7 @@ import '../../providers/connection_provider.dart';
 import '../../providers/fleet_provider.dart';
 import '../../services/dock_pose_controller.dart';
 import '../../services/fleet_api_service.dart';
+import '../../services/fleet_level_map_loader.dart';
 import '../../services/locations_controller.dart';
 import '../../services/sdk_api_service.dart';
 import '../../services/zones_controller.dart';
@@ -152,6 +153,13 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           walls: levelWalls,
           doors: levelDoors,
         );
+        final lvlInfo = fleet.levels.where((l) => l.name == levelName).firstOrNull;
+        if (lvlInfo != null) {
+          final loadedGrid = await FleetLevelMapLoader.loadLevelGrid(fleet, lvlInfo);
+          if (loadedGrid != null && mounted) {
+            _activeGrid = loadedGrid;
+          }
+        }
       }
     } catch (e) {
       debugPrint('Failed to load building graph: $e');
@@ -694,8 +702,42 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           children: [
             const Icon(Icons.traffic_rounded, color: AppColors.primary, size: 22),
             const SizedBox(width: 8),
-            Text('Traffic Editor (Open-RMF) — ${_activeLevelName ?? "L1"}'),
+            Text('Traffic Editor (Open-RMF)'),
             const SizedBox(width: 12),
+            if (fleet.isFleetMode && fleet.levels.isNotEmpty)
+              DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: fleet.selectedLevelId ?? fleet.levels.first.id,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).appBarTheme.foregroundColor ?? Colors.white,
+                  ),
+                  dropdownColor: Theme.of(context).cardColor,
+                  items: fleet.levels
+                      .map((lvl) => DropdownMenuItem<String>(
+                            value: lvl.id,
+                            child: Text('${lvl.name} (${lvl.elevation.toStringAsFixed(1)}m)'),
+                          ))
+                      .toList(),
+                  onChanged: (newId) {
+                    if (newId == null) return;
+                    fleet.selectLevel(newId);
+                    setState(() {
+                      _activeLevelName = fleet.selectedLevel?.name;
+                      _selectedVertexId = null;
+                      _selectedLaneId = null;
+                      _selectedWallId = null;
+                      _selectedDoorId = null;
+                      _isLoading = true;
+                    });
+                    _loadBuildingGraph();
+                  },
+                ),
+              )
+            else
+              Text('— ${_activeLevelName ?? "L1"}'),
+            const SizedBox(width: 8),
             if (fleet.isFleetMode)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -751,6 +793,7 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
                                 Positioned.fill(
                                   child: OccupancyGridView(
                                     ros2: ros2,
+                                    overrideGrid: fleet.isFleetMode ? _activeGrid : null,
                                     interactive: true,
                                     showRobot: true,
                                     showDock: true,
