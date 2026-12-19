@@ -1985,14 +1985,23 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     try {
       fleet = context.read<FleetProvider>();
     } catch (_) {}
-    final activeRobots = widget.fleetRobots ?? (fleet != null && fleet.isFleetMode ? fleet.robots : null);
+    final rawRobots = widget.fleetRobots ?? (fleet != null && fleet.isFleetMode ? fleet.robots : null);
+    final selectedLvlId = fleet?.selectedLevelId;
+    final selectedLvlName = fleet?.selectedLevel?.name;
+    final activeRobots = rawRobots?.where((r) {
+      if (selectedLvlId == null && selectedLvlName == null) return true;
+      if (r.levelId != null) return r.levelId == selectedLvlId;
+      if (r.levelName != null) return r.levelName == selectedLvlName;
+      return true;
+    }).toList();
     if (activeRobots != null && activeRobots.isNotEmpty) {
       for (final r in activeRobots) {
         if (r.x == null || r.y == null) continue;
         final dx = r.x! - tapWorld.dx;
         final dy = r.y! - tapWorld.dy;
         final dist = sqrt(dx * dx + dy * dy);
-        if (dist < 0.8) {
+        final hitTol = max(0.5, r.footprintRadius * 2.5);
+        if (dist < hitTol) {
           fleet?.selectRobot(r.id);
           widget.onFleetRobotTap?.call(r);
           return;
@@ -2057,7 +2066,15 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     try {
       fleet = context.watch<FleetProvider>();
     } catch (_) {}
-    final effectiveFleetRobots = widget.fleetRobots ?? (fleet != null && fleet.isFleetMode ? fleet.robots : null);
+    final rawFleetRobots = widget.fleetRobots ?? (fleet != null && fleet.isFleetMode ? fleet.robots : null);
+    final curLvlId = fleet?.selectedLevelId;
+    final curLvlName = fleet?.selectedLevel?.name;
+    final effectiveFleetRobots = rawFleetRobots?.where((r) {
+      if (curLvlId == null && curLvlName == null) return true;
+      if (r.levelId != null) return r.levelId == curLvlId;
+      if (r.levelName != null) return r.levelName == curLvlName;
+      return true;
+    }).toList();
     final effectiveSelectedRobotId = widget.selectedFleetRobotId ?? fleet?.selectedRobotId;
     final colors = AppColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -2915,6 +2932,15 @@ class _OccupancyGridPainter extends CustomPainter {
                     ? const Color(0xFF0284C7) // Sky Blue
                     : const Color(0xFF64748B))); // Slate Gray
 
+        _drawRobotFootprint(
+          canvas,
+          center,
+          yaw,
+          grid.info.resolution,
+          color: color,
+          radiusMeters: robot.footprintRadius,
+          polygon: robot.footprintPolygon,
+        );
         _drawRobotMarker(
           canvas,
           center,
@@ -3951,12 +3977,46 @@ class _OccupancyGridPainter extends CustomPainter {
     double yaw,
     double resolution, {
     Color? color,
+    double? radiusMeters,
+    List<List<double>>? polygon,
   }) {
     if (resolution <= 0) return;
-    final radiusPx = robotRadius / resolution;
+    final radiusPx = (radiusMeters ?? robotRadius) / resolution;
     if (radiusPx <= 0) return;
 
     final baseColor = color ?? AppColors.primary;
+
+    // If a physical chassis polygon is provided, render oriented polygon + halo circle.
+    if (polygon != null && polygon.length >= 3) {
+      final cosY = cos(-yaw);
+      final sinY = sin(-yaw);
+      final path = Path();
+      for (int i = 0; i < polygon.length; i++) {
+        final px = polygon[i][0] / resolution;
+        final py = -polygon[i][1] / resolution; // screen Y down vs ROS Y up
+        final rx = center.dx + (px * cosY - py * sinY);
+        final ry = center.dy + (px * sinY + py * cosY);
+        if (i == 0) {
+          path.moveTo(rx, ry);
+        } else {
+          path.lineTo(rx, ry);
+        }
+      }
+      path.close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = baseColor.withValues(alpha: 0.16)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = baseColor.withValues(alpha: 0.90)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (1.5 * markerScale).clamp(0.8, 3.2),
+      );
+    }
 
     // 1. Semi-transparent body fill representing physical robot footprint area
     final fillPaint = Paint()

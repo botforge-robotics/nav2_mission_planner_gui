@@ -14,12 +14,20 @@ class DiscoveredRobot {
     required this.ip,
     required this.serial,
     required this.hostname,
+    this.brand = 'Botforge',
+    this.modelId = 'navpro_mini',
+    this.driveType = 'differential',
+    this.footprintRadius = 0.165,
   });
 
   final String name;
   final String ip;
   final String serial;
   final String hostname;
+  final String brand;
+  final String modelId;
+  final String driveType;
+  final double footprintRadius;
 
   String get rosbridgeUrl => 'ws://$ip:9090';
   String get sdkBaseUrl => 'http://$ip:${RobotDiscoveryService.sdkPort}';
@@ -163,9 +171,10 @@ class RobotDiscoveryService {
           .timeout(timeout ?? probeTimeout);
       if (resp.statusCode != 200) return null;
       final data = jsonDecode(resp.body) as Map<String, dynamic>;
-      if (data['model'] != 'NavProMini') return null;
+      if (data['model'] == null && data['model_id'] == null) return null;
       final robot =
           (data['robot'] as Map?)?.cast<String, dynamic>() ?? const {};
+      final fp = (data['footprint'] as Map?)?.cast<String, dynamic>() ?? const {};
       return DiscoveredRobot(
         name: (robot['name'] as String?)?.trim().isNotEmpty == true
             ? robot['name'] as String
@@ -173,6 +182,10 @@ class RobotDiscoveryService {
         ip: ip,
         serial: (robot['serial'] as String?) ?? '',
         hostname: (robot['hostname'] as String?) ?? '',
+        brand: (data['brand'] as String?) ?? 'Botforge',
+        modelId: (data['model_id'] as String?) ?? 'navpro_mini',
+        driveType: (data['drive_type'] as String?) ?? 'differential',
+        footprintRadius: (fp['radius_m'] as num?)?.toDouble() ?? 0.165,
       );
     } catch (_) {
       return null;
