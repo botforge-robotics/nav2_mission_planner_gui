@@ -3,17 +3,22 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:geometry_msgs/msg.dart' as geometry_msgs;
+import 'package:nav_msgs/msg.dart' as nav_msgs;
 import 'package:provider/provider.dart';
 import 'package:ros2_api/ros2_api.dart';
 
 import '../../providers/connection_provider.dart';
 import '../../providers/fleet_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
+import '../../services/active_map_controller.dart';
 import '../../services/dock_pose_controller.dart';
 import '../../services/locations_controller.dart';
 import '../../services/map_layers_controller.dart';
 import '../../services/sdk_api_service.dart';
+import '../../models/road_network.dart';
+import '../../services/route_estimate_service.dart';
 import '../../services/zones_controller.dart';
+import '../../services/road_network_controller.dart';
 import '../../services/gamepad_service.dart';
 import '../settings/gamepad_settings_screen.dart';
 import '../../theme/app_theme.dart';
@@ -22,10 +27,11 @@ import '../../utils/action_feedback.dart';
 import '../../utils/localize_at_dock.dart';
 import '../../widgets/design/fade_in.dart';
 import '../../widgets/design/hud_chip.dart';
+import '../../widgets/map/compass_hud.dart';
 import '../../widgets/map/not_localized_banner.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
+import '../../widgets/map/goal_pose_validator.dart';
 import '../../widgets/navigation/dock_action_sheet.dart';
-import '../../widgets/navigation/go_to_confirm_sheet.dart';
 import '../../widgets/teleop/drive_pad.dart';
 import '../maps/map_view_screen.dart';
 
@@ -76,6 +82,13 @@ class _TeleopScreenState extends State<TeleopScreen> {
 
   bool _requestedLocations = false;
   ({double x, double y, double theta})? _dockPose;
+  int? _selectedRoadNodeId;
+  bool _goalSelectorActive = false;
+  ({double x, double y, double theta})? _draftGoalPose;
+  GoalValidationResult? _goalValidation;
+  bool _sendingGoal = false;
+  nav_msgs.OccupancyGrid? _mapGrid;
+  nav_msgs.OccupancyGrid? _costmapGrid;
 
   @override
   void initState() {
@@ -92,6 +105,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
       );
     });
     DockPoseController.instance.addListener(_onDockPoseChanged);
+    ActiveMapController.instance.addListener(_onActiveMapChanged);
     _pollNavigationStatus();
     _navStatusTimer = Timer.periodic(
         const Duration(seconds: 3), (_) => _pollNavigationStatus());
@@ -127,9 +141,16 @@ class _TeleopScreenState extends State<TeleopScreen> {
   @override
   void dispose() {
     DockPoseController.instance.removeListener(_onDockPoseChanged);
+    ActiveMapController.instance.removeListener(_onActiveMapChanged);
     _navStatusTimer?.cancel();
     _cmdVelPub?.shutdown();
     super.dispose();
+  }
+
+  void _onActiveMapChanged() {
+    if (!mounted) return;
+    _loadZonesAndLocations();
+    setState(() {});
   }
 
   Future<void> _pollNavigationStatus() async {
@@ -169,6 +190,10 @@ class _TeleopScreenState extends State<TeleopScreen> {
       await api.cancelNavigation();
       await _stop();
       if (!mounted) return;
+      final ros2 = context.read<ConnectionProvider>().ros2;
+      if (ros2 != null) {
+        RouteEstimateService.clearPlan(ros2);
+      }
       context.read<RobotTelemetryProvider>().clearPath();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Navigation goal canceled')),
@@ -179,6 +204,163 @@ class _TeleopScreenState extends State<TeleopScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Failed to cancel navigation: $e')),
       );
+    }
+  }
+
+  void _onMapLongPress(Offset worldPoint) {
+    final telemetry = context.read<RobotTelemetryProvider>();
+    final robotYaw = telemetry.poseTheta ?? 0.0;
+    final initialPose = (
+      x: double.parse(worldPoint.dx.toStringAsFixed(3)),
+      y: double.parse(worldPoint.dy.toStringAsFixed(3)),
+      theta: robotYaw,
+    );
+    final validation = GoalPoseValidator.validate(
+      x: initialPose.x,
+      y: initialPose.y,
+      grid: _mapGrid,
+      globalCostmap: _costmapGrid,
+      zones: ZonesController.instance.value,
+      dockPose: DockPoseController.instance.value.dock ?? _dockPose,
+    );
+    setState(() {
+      _goalSelectorActive = true;
+      _draftGoalPose = initialPose;
+      _goalValidation = validation;
+    });
+  }
+
+  void _onDraftPoseChanged(double x, double y, double theta) {
+    final newPose = (
+      x: double.parse(x.toStringAsFixed(3)),
+      y: double.parse(y.toStringAsFixed(3)),
+      theta: theta,
+    );
+    final validation = GoalPoseValidator.validate(
+      x: newPose.x,
+      y: newPose.y,
+      grid: _mapGrid,
+      globalCostmap: _costmapGrid,
+      zones: ZonesController.instance.value,
+      dockPose: DockPoseController.instance.value.dock ?? _dockPose,
+    );
+    setState(() {
+      _draftGoalPose = newPose;
+      _goalValidation = validation;
+    });
+  }
+
+  void _cancelGoalMarker() {
+    setState(() {
+      _goalSelectorActive = false;
+      _draftGoalPose = null;
+      _goalValidation = null;
+    });
+  }
+
+  Future<void> _sendManualGoal() async {
+    final pose = _draftGoalPose;
+    final validation = _goalValidation;
+    final api = _api;
+    if (pose == null || api == null) return;
+    if (validation != null && !validation.isValid) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Cannot dispatch goal: ${validation.message}'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _sendingGoal = true);
+    try {
+      await api.goToPose(pose.x, pose.y, theta: pose.theta, replace: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.check_circle_outline, color: Colors.white, size: 20),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Nav2 accepted navigation goal at (${pose.x.toStringAsFixed(2)}, ${pose.y.toStringAsFixed(2)})',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: const Color(0xFF059669),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+      setState(() {
+        _goalSelectorActive = false;
+        _draftGoalPose = null;
+        _goalValidation = null;
+      });
+      _pollNavigationStatus();
+    } on SdkApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const Icon(Icons.error_outline, color: Colors.white, size: 20),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'Nav2 rejected goal (${e.code}): ${e.message}',
+                ),
+              ),
+            ],
+          ),
+          backgroundColor: AppColors.of(context).danger,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to dispatch navigation goal: $e'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sendingGoal = false);
+    }
+  }
+
+  void _onGridChanged(nav_msgs.OccupancyGrid grid) {
+    _mapGrid = grid;
+    if (_goalSelectorActive && _draftGoalPose != null) {
+      setState(() {
+        _goalValidation = GoalPoseValidator.validate(
+          x: _draftGoalPose!.x,
+          y: _draftGoalPose!.y,
+          grid: _mapGrid,
+          globalCostmap: _costmapGrid,
+          zones: ZonesController.instance.value,
+          dockPose: DockPoseController.instance.value.dock ?? _dockPose,
+        );
+      });
+    }
+  }
+
+  void _onGlobalCostmapChanged(nav_msgs.OccupancyGrid costmap) {
+    _costmapGrid = costmap;
+    if (_goalSelectorActive && _draftGoalPose != null) {
+      setState(() {
+        _goalValidation = GoalPoseValidator.validate(
+          x: _draftGoalPose!.x,
+          y: _draftGoalPose!.y,
+          grid: _mapGrid,
+          globalCostmap: _costmapGrid,
+          zones: ZonesController.instance.value,
+          dockPose: DockPoseController.instance.value.dock ?? _dockPose,
+        );
+      });
     }
   }
 
@@ -202,6 +384,14 @@ class _TeleopScreenState extends State<TeleopScreen> {
   ({double linear, double angular})? _pendingVelocity;
 
   Future<void> _onVelocity(double linear, double angular) async {
+    final telemetry = context.read<RobotTelemetryProvider>();
+    if (telemetry.isTeleopBlockedInDock && (linear.abs() > 0.001 || angular.abs() > 0.001)) {
+      if (mounted && _motionError != 'Dock Zone Safety Interlock Active — Robot will not move. Please undock first.') {
+        setState(() => _motionError = 'Dock Zone Safety Interlock Active — Robot will not move. Please undock first.');
+      }
+      return;
+    }
+
     final pub = _getCmdVelPublisher();
     final ros2 = _cmdVelRos2;
     if (pub != null && ros2 != null && ros2.status == Status.connected) {
@@ -371,10 +561,11 @@ class _TeleopScreenState extends State<TeleopScreen> {
           {required Duration timeout}) =>
       watchAndReportOutcome(
         context: context,
+        actionLabel: _docking ? 'Docking' : 'Undocking',
         fetchStatus: api.dockStatus,
         isDone: (s) =>
-            const {'docked', 'undocked', 'failed'}.contains(s['operation']),
-        isOk: (s) => s['operation'] != 'failed',
+            const {'docked', 'undocked', 'failed', 'canceled'}.contains(s['operation']),
+        isOk: (s) => s['operation'] != 'failed' && s['operation'] != 'canceled',
         describe: (s) => s['operation'] == 'failed'
             ? 'Dock operation failed'
                 '${s['message'] != null && (s['message'] as String).isNotEmpty ? ' — ${s['message']}' : '.'}'
@@ -386,20 +577,84 @@ class _TeleopScreenState extends State<TeleopScreen> {
 
   Future<void> _goTo(Map<String, dynamic> location) async {
     final api = _api;
-    final ros2 = context.read<ConnectionProvider>().ros2;
-    if (api == null || ros2 == null) return;
-    if (location['x'] is! num || location['y'] is! num) return;
-    final telemetry = context.read<RobotTelemetryProvider>();
-    await showGoToConfirmSheet(
-      context: context,
-      ros2: ros2,
-      api: api,
-      locationName: location['name'] as String? ?? '',
-      targetX: (location['x'] as num).toDouble(),
-      targetY: (location['y'] as num).toDouble(),
-      currentX: telemetry.poseX,
-      currentY: telemetry.poseY,
-    );
+    if (api == null) return;
+    final name = location['name'] as String? ?? '';
+    final x = (location['x'] as num?)?.toDouble();
+    final y = (location['y'] as num?)?.toDouble();
+    final theta = (location['theta'] as num?)?.toDouble() ?? 0.0;
+    final isNode = location['is_node'] == true;
+    try {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(name.isNotEmpty
+              ? 'Navigating to $name...'
+              : 'Navigating to (${x?.toStringAsFixed(2)}, ${y?.toStringAsFixed(2)})...'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+      if (isNode && x != null && y != null) {
+        await api.goToPose(x, y, theta: theta, replace: true);
+      } else if (name.isNotEmpty) {
+        await api.goToWaypoint(name, replace: true);
+      } else if (x != null && y != null) {
+        await api.goToPose(x, y, theta: theta, replace: true);
+      }
+      _pollNavigationStatus();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Navigation failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _dispatchRoadRoute({
+    int? nodeId,
+    String? waypointName,
+    String reroutePolicy = 'wait_then_reroute',
+    double waitTimeoutSec = 5.0,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      if (nodeId != null) {
+        final rn = RoadNetworkController.instance.value;
+        final node = rn?.nodes.where((n) => n.id == nodeId).firstOrNull;
+        final displayName = node != null ? '${node.name} (#${node.id})' : 'Node #$nodeId';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Dispatching road route to $displayName...'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        await api.goToRouteNode(
+          nodeId,
+          replace: true,
+          reroutePolicy: reroutePolicy,
+          waitTimeoutSec: waitTimeoutSec,
+        );
+      } else if (waypointName != null && waypointName.isNotEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Routing to $waypointName via road network...'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+        await api.goToWaypoint(
+          waypointName,
+          replace: true,
+          routingMode: 'road_network',
+          reroutePolicy: reroutePolicy,
+          waitTimeoutSec: waitTimeoutSec,
+        );
+      }
+      _pollNavigationStatus();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed to dispatch road route: $e')),
+      );
+    }
   }
 
   void _onDockTapped() {
@@ -414,8 +669,10 @@ class _TeleopScreenState extends State<TeleopScreen> {
       try {
         final mapName = await api.getCurrentMap();
         await ZonesController.instance.refresh(api, map: mapName);
+        await RoadNetworkController.instance.refresh(api, map: mapName);
       } catch (_) {
         await ZonesController.instance.refresh(api);
+        await RoadNetworkController.instance.refresh(api);
       }
       try {
         await LocationsController.instance.refresh(api);
@@ -510,7 +767,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
             Widget tile(
                 MapLayer layer, IconData icon, String title, String subtitle) {
               return CheckboxListTile(
-                secondary: Icon(icon, color: AppColors.textSecondary),
+                secondary: Icon(icon, color: AppColors.of(context).textSecondary),
                 title: Text(title),
                 subtitle: Text(subtitle),
                 value: visible.contains(layer),
@@ -562,10 +819,12 @@ class _TeleopScreenState extends State<TeleopScreen> {
 
   @override
   Widget build(BuildContext context) {
-        final connection = context.watch<ConnectionProvider>();
+    final connection = context.watch<ConnectionProvider>();
+    final telemetry = context.watch<RobotTelemetryProvider>();
     GamepadService.instance.updateConnection(
       ros2: connection.ros2,
       sdkApi: _api,
+      isDockZoneLocked: telemetry.isTeleopBlockedInDock,
     );
     final robotIp = connection.robot?.ip;
     if (!_requestedLocations && robotIp != null) {
@@ -574,7 +833,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
         _loadZonesAndLocations();
       });
     }
-    final telemetry = context.watch<RobotTelemetryProvider>();
+    final isDockLocked = telemetry.isTeleopBlockedInDock && !_dockBusy;
     final ros2 = connection.ros2;
     final isMobile = Breakpoints.of(context) == DeviceClass.mobile;
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
@@ -644,7 +903,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
                 return IconButton(
                   icon: Icon(
                     Icons.sports_esports_rounded,
-                    color: connected ? Colors.green : AppColors.textSecondary,
+                    color: connected ? Colors.green : AppColors.of(context).textSecondary,
                   ),
                   tooltip: connected ? 'Gamepad Connected: ${GamepadService.instance.controllerName}' : 'Gamepad Disconnected',
                   onPressed: () => Navigator.of(context).push(
@@ -662,11 +921,16 @@ class _TeleopScreenState extends State<TeleopScreen> {
               Padding(
                 padding: const EdgeInsets.only(right: AppSpacing.md),
                 child: Chip(
-                  avatar: const Icon(Icons.speed_rounded,
-                      size: 16, color: AppColors.textSecondary),
+                  avatar: Icon(Icons.speed_rounded,
+                      size: 16, color: AppColors.of(context).textSecondary),
                   label: Text(
-                      '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'),
-                  backgroundColor: AppColors.surfaceSunken,
+                    '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s',
+                    style: const TextStyle(
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  backgroundColor: AppColors.of(context).surfaceSunken,
+                  side: BorderSide(color: AppColors.of(context).border),
                 ),
               ),
           ],
@@ -693,13 +957,26 @@ class _TeleopScreenState extends State<TeleopScreen> {
                           standoffPoseOverride: DockPoseController.instance.value.standoff,
                           onLocationTap: _goTo,
                           onDockTap: _onDockTapped,
+                          onRoadNodeTap: (node) {
+                            setState(() => _selectedRoadNodeId = node.id);
+                          },
                           navStatus: _navStatus,
                           distanceTraveled: _distanceTraveled,
                           onCancelNavigation: _cancelActiveNavigation,
+                          goalSelectorActive: _goalSelectorActive,
+                          draftGoalPose: _draftGoalPose,
+                          goalValidation: _goalValidation,
+                          sendingGoal: _sendingGoal,
+                          onMapLongPress: _onMapLongPress,
+                          onDraftPoseChanged: _onDraftPoseChanged,
+                          onSendGoal: _sendManualGoal,
+                          onCancelMarker: _cancelGoalMarker,
+                          onGridChanged: _onGridChanged,
+                          onGlobalCostmapChanged: _onGlobalCostmapChanged,
                         ),
                       ),
                     ),
-                    const VerticalDivider(width: 1, color: AppColors.border),
+                    VerticalDivider(width: 1, color: AppColors.of(context).border),
                     // Right 40%: Drive & Navigation Controls
                     SizedBox(
                       width: isLandscape && !isDesktop ? 340 : 440,
@@ -718,6 +995,13 @@ class _TeleopScreenState extends State<TeleopScreen> {
                                   distanceTraveled: _distanceTraveled,
                                   linearSpeed: telemetry.linearSpeedMps,
                                   onCancel: _cancelActiveNavigation,
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                              ],
+                              if (isDockLocked) ...[
+                                _DockZoneSafetyBanner(
+                                  onUndock: _undock,
+                                  undocking: _undocking,
                                 ),
                                 const SizedBox(height: AppSpacing.md),
                               ],
@@ -779,7 +1063,11 @@ class _TeleopScreenState extends State<TeleopScreen> {
                                 ),
                               ),
                               const SizedBox(height: AppSpacing.lg),
-                              _GoToLocationCard(onGoTo: _goTo),
+                              _NavigationDispatcherCard(
+                                onDirectGo: _goTo,
+                                onDispatchRoute: _dispatchRoadRoute,
+                                selectedRoadNodeId: _selectedRoadNodeId,
+                              ),
                             ],
                           ),
                           if (_dockBusy)
@@ -845,7 +1133,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
               return IconButton(
                 icon: Icon(
                   Icons.sports_esports_rounded,
-                  color: connected ? Colors.green : AppColors.textSecondary,
+                  color: connected ? Colors.green : AppColors.of(context).textSecondary,
                 ),
                 tooltip: connected ? 'Gamepad Connected: ${GamepadService.instance.controllerName}' : 'Gamepad Disconnected',
                 onPressed: () => Navigator.of(context).push(
@@ -883,9 +1171,22 @@ class _TeleopScreenState extends State<TeleopScreen> {
                       standoffPoseOverride: DockPoseController.instance.value.standoff,
                       onLocationTap: _goTo,
                       onDockTap: _onDockTapped,
+                      onRoadNodeTap: (node) {
+                        setState(() => _selectedRoadNodeId = node.id);
+                      },
                       navStatus: _navStatus,
                       distanceTraveled: _distanceTraveled,
                       onCancelNavigation: _cancelActiveNavigation,
+                      goalSelectorActive: _goalSelectorActive,
+                      draftGoalPose: _draftGoalPose,
+                      goalValidation: _goalValidation,
+                      sendingGoal: _sendingGoal,
+                      onMapLongPress: _onMapLongPress,
+                      onDraftPoseChanged: _onDraftPoseChanged,
+                      onSendGoal: _sendManualGoal,
+                      onCancelMarker: _cancelGoalMarker,
+                      onGridChanged: _onGridChanged,
+                      onGlobalCostmapChanged: _onGlobalCostmapChanged,
                     ),
                   ),
                   Expanded(
@@ -908,6 +1209,15 @@ class _TeleopScreenState extends State<TeleopScreen> {
                                   distanceTraveled: _distanceTraveled,
                                   linearSpeed: telemetry.linearSpeedMps,
                                   onCancel: _cancelActiveNavigation,
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                              ],
+                              if (isDockLocked) ...[
+                                FadeSlideIn(
+                                  child: _DockZoneSafetyBanner(
+                                    onUndock: _undock,
+                                    undocking: _undocking,
+                                  ),
                                 ),
                                 const SizedBox(height: AppSpacing.md),
                               ],
@@ -974,7 +1284,11 @@ class _TeleopScreenState extends State<TeleopScreen> {
                               const SizedBox(height: AppSpacing.lg),
                               FadeSlideIn(
                                 delay: const Duration(milliseconds: 60),
-                                child: _GoToLocationCard(onGoTo: _goTo),
+                                child: _NavigationDispatcherCard(
+                                  onDirectGo: _goTo,
+                                  onDispatchRoute: _dispatchRoadRoute,
+                                  selectedRoadNodeId: _selectedRoadNodeId,
+                                ),
                               ),
                             ],
                           ),
@@ -1009,10 +1323,21 @@ class _LiveMapSection extends StatelessWidget {
     this.standoffPoseOverride,
     required this.onLocationTap,
     required this.onDockTap,
+    this.onRoadNodeTap,
     this.isDesktop = false,
     this.navStatus,
     this.distanceTraveled = 0.0,
     this.onCancelNavigation,
+    this.goalSelectorActive = false,
+    this.draftGoalPose,
+    this.goalValidation,
+    this.sendingGoal = false,
+    this.onMapLongPress,
+    this.onDraftPoseChanged,
+    this.onSendGoal,
+    this.onCancelMarker,
+    this.onGridChanged,
+    this.onGlobalCostmapChanged,
   });
 
   final Ros2? ros2;
@@ -1026,17 +1351,117 @@ class _LiveMapSection extends StatelessWidget {
   final Map<String, dynamic>? navStatus;
   final double distanceTraveled;
   final VoidCallback? onCancelNavigation;
+  final bool goalSelectorActive;
+  final ({double x, double y, double theta})? draftGoalPose;
+  final GoalValidationResult? goalValidation;
+  final bool sendingGoal;
+  final void Function(Offset worldPoint)? onMapLongPress;
+  final void Function(double x, double y, double theta)? onDraftPoseChanged;
+  final VoidCallback? onSendGoal;
+  final VoidCallback? onCancelMarker;
+  final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
+  final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
 
   /// Tapping a location or dock pin sends the robot there — the map's own
   /// pins are now the way to do that from Teleop, replacing the separate
   /// "where to go" list section that used to sit below the controls.
   final void Function(Map<String, dynamic>) onLocationTap;
   final VoidCallback onDockTap;
+  final void Function(RoadNode node)? onRoadNodeTap;
+
+  Future<void> _promptSaveCurrentLocation(
+    BuildContext context,
+    SdkApiService api,
+  ) async {
+    final telemetry = context.read<RobotTelemetryProvider>();
+    final effectiveDock = DockPoseController.instance.value.dock;
+    final inLockZone = telemetry.inDockZone ||
+        (effectiveDock != null &&
+            telemetry.poseX != null &&
+            telemetry.poseY != null &&
+            GoalPoseValidator.isInsideDockLockZone(
+              telemetry.poseX!,
+              telemetry.poseY!,
+              dockX: effectiveDock.x,
+              dockY: effectiveDock.y,
+              dockTheta: effectiveDock.theta,
+            ));
+    if (inLockZone) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Cannot save location inside the Dock Zone'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+      return;
+    }
+
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Save Current Location'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Location Name',
+            hintText: 'e.g. pickup_1, kitchen, station_a',
+          ),
+          onSubmitted: (v) {
+            final trimmed = v.trim();
+            if (trimmed.isNotEmpty) Navigator.pop(dialogCtx, trimmed);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final trimmed = controller.text.trim();
+              if (trimmed.isNotEmpty) Navigator.pop(dialogCtx, trimmed);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty || !context.mounted) return;
+
+    try {
+      if (telemetry.poseX != null && telemetry.poseY != null) {
+        await api.saveWaypoint(
+          name,
+          x: telemetry.poseX!,
+          y: telemetry.poseY!,
+          theta: telemetry.poseTheta ?? 0.0,
+        );
+      } else {
+        await api.saveCurrentLocation(name);
+      }
+      await LocationsController.instance.refresh(api);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Saved location "$name"')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to save location: $e')),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     Widget mapContent = Container(
-      color: AppColors.surfaceSunken,
+      color: colors.surfaceSunken,
       child: ros2 == null
           ? const Center(child: Text('Not connected.'))
           : Stack(
@@ -1049,9 +1474,13 @@ class _LiveMapSection extends StatelessWidget {
                     valueListenable: MapLayersController.instance,
                     builder: (context, visibleLayers, _) =>
                         ListenableBuilder(
-                      listenable: ZonesController.instance,
+                      listenable: Listenable.merge([
+                        ZonesController.instance,
+                        RoadNetworkController.instance,
+                      ]),
                       builder: (context, _) => OccupancyGridView(
                         ros2: ros2!,
+                        mapName: ActiveMapController.instance.activeMap,
                         interactive: true,
                         showRobot: true,
                         showDock: visibleLayers.contains(MapLayer.dock),
@@ -1071,25 +1500,104 @@ class _LiveMapSection extends StatelessWidget {
                             ? ZonesController.instance.value
                             : const [],
                         showZones: visibleLayers.contains(MapLayer.zones),
+                        roadNetwork: visibleLayers.contains(MapLayer.roadNetwork)
+                            ? RoadNetworkController.instance.value
+                            : null,
+                        showRoadNetwork:
+                            visibleLayers.contains(MapLayer.roadNetwork),
                         dockPoseOverride: dockPoseOverride,
                         standoffPoseOverride: standoffPoseOverride,
                         onLocationTap: onLocationTap,
                         onDockTap: onDockTap,
+                        onRoadNodeTap: onRoadNodeTap,
                         // The banner below takes over "not localized"
                         // messaging here.
                         showLocalizationBadge: false,
+                        posePicking: goalSelectorActive,
+                        draftPoseOverride: draftGoalPose,
+                        draftMarkerColor: goalValidation != null
+                            ? (goalValidation!.isValid
+                                ? const Color(0xFF10B981)
+                                : goalValidation!.type.color)
+                            : null,
+                        onDraftPose: onDraftPoseChanged,
+                        onMapLongPressWorld: onMapLongPress,
+                        onGridChanged: onGridChanged,
+                        onGlobalCostmapChanged: onGlobalCostmapChanged,
                       ),
                     ),
                   ),
                 ),
+                // Top-Left: Position + Save Location + Live Compass HUD (or Not Localized Banner)
                 if (telemetry.localized)
                   Positioned(
                     left: AppSpacing.sm,
                     top: AppSpacing.sm,
-                    child: HudChip(
-                      text: 'x: ${telemetry.poseX!.toStringAsFixed(2)}  '
-                          'y: ${telemetry.poseY!.toStringAsFixed(2)}  '
-                          'θ: ${(telemetry.poseTheta ?? 0).toStringAsFixed(2)} rad',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            HudChip(
+                              text: 'x: ${telemetry.poseX!.toStringAsFixed(2)}  '
+                                  'y: ${telemetry.poseY!.toStringAsFixed(2)}  '
+                                  'θ: ${(telemetry.poseTheta ?? 0).toStringAsFixed(2)} rad',
+                            ),
+                            if (api != null && !goalSelectorActive) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              Material(
+                                color: colors.surface.withValues(alpha: 0.90),
+                                borderRadius: BorderRadius.circular(999),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: () => _promptSaveCurrentLocation(context, api!),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(
+                                        color: colors.primary.withValues(alpha: 0.6),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.add_location_alt_rounded,
+                                          size: 14,
+                                          color: colors.primary,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          'Save Location',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: colors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (!goalSelectorActive) ...[
+                          const SizedBox(height: AppSpacing.xs),
+                          CompassHud(
+                            compassHeadingRad: telemetry.compassHeadingRad,
+                            bearingDeg: telemetry.compassBearingDeg,
+                            cardinal: telemetry.compassCardinal,
+                          ),
+                        ],
+                      ],
                     ),
                   )
                 else if (api != null)
@@ -1118,15 +1626,65 @@ class _LiveMapSection extends StatelessWidget {
                       },
                     ),
                   ),
-                Positioned(
-                  left: AppSpacing.sm,
-                  bottom: AppSpacing.sm,
-                  child: HudChip(
-                    text: telemetry.linearSpeedMps != null
-                        ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
-                        : '— m/s',
+
+                // Top-Right: Idle Hint Chip (only when marker selector is not active)
+                if (!goalSelectorActive)
+                  Positioned(
+                    top: AppSpacing.sm,
+                    right: AppSpacing.sm,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: 0.82),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: colors.border.withValues(alpha: 0.6)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.touch_app_rounded, size: 13, color: colors.primary),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Long-press map to set goal',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
+
+                // Bottom-Left: Speed HUD
+                if (!goalSelectorActive)
+                  Positioned(
+                    left: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: HudChip(
+                      text: telemetry.linearSpeedMps != null
+                          ? '${telemetry.linearSpeedMps!.abs().toStringAsFixed(2)} m/s'
+                          : '— m/s',
+                    ),
+                  ),
+
+                // Bottom-Center: Floating Goal Selector HUD Card
+                if (goalSelectorActive && draftGoalPose != null)
+                  Positioned(
+                    left: AppSpacing.sm,
+                    right: AppSpacing.sm,
+                    bottom: AppSpacing.sm,
+                    child: Center(
+                      child: _GoalSelectorHud(
+                        pose: draftGoalPose!,
+                        validation: goalValidation,
+                        sending: sendingGoal,
+                        onSend: onSendGoal ?? () {},
+                        onCancel: onCancelMarker ?? () {},
+                      ),
+                    ),
+                  ),
               ],
             ),
     );
@@ -1134,7 +1692,7 @@ class _LiveMapSection extends StatelessWidget {
     final map = isDesktop
         ? mapContent
         : SizedBox(
-            height: 280,
+            height: goalSelectorActive ? 320 : 280,
             width: double.infinity,
             child: mapContent,
           );
@@ -1145,6 +1703,180 @@ class _LiveMapSection extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         child: map,
+      ),
+    );
+  }
+}
+
+/// Floating HUD card overlaid on the live map when the operator long-presses to place a goal pose.
+class _GoalSelectorHud extends StatelessWidget {
+  const _GoalSelectorHud({
+    required this.pose,
+    required this.validation,
+    required this.sending,
+    required this.onSend,
+    required this.onCancel,
+  });
+
+  final ({double x, double y, double theta}) pose;
+  final GoalValidationResult? validation;
+  final bool sending;
+  final VoidCallback onSend;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final isValid = validation?.isValid ?? false;
+    final valType = validation?.type ?? GoalSpaceValidationType.noMapLoaded;
+    final valMessage = validation?.message ?? 'Validating destination...';
+
+    // Formatted heading in degrees [0, 360)
+    final deg = (((pose.theta * 180 / pi) % 360 + 360) % 360).round();
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 480),
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isValid ? colors.primary.withValues(alpha: 0.8) : valType.color,
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.28),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Row 1: Target Coordinates & Dismiss Button
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: (isValid ? colors.primary : valType.color).withValues(alpha: 0.15),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.place_rounded,
+                  size: 18,
+                  color: isValid ? colors.primary : valType.color,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Manual Navigation Goal',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'x: ${pose.x.toStringAsFixed(2)}m  y: ${pose.y.toStringAsFixed(2)}m  θ: $deg°',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colors.textSecondary,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 20),
+                tooltip: 'Cancel Marker',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: onCancel,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Row 2: Validation Status Badge
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: valType.color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: valType.color.withValues(alpha: 0.4)),
+            ),
+            child: Row(
+              children: [
+                Icon(valType.icon, size: 16, color: valType.color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    valMessage,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: valType.color,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Row 3: Action Buttons
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    side: BorderSide(color: colors.border),
+                  ),
+                  onPressed: onCancel,
+                  child: const Text('Cancel Marker', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                flex: 2,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.textOnPrimary,
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  ),
+                  onPressed: (!isValid || sending) ? null : onSend,
+                  icon: sending
+                      ? SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: colors.textOnPrimary),
+                        )
+                      : const Icon(Icons.send_rounded, size: 16),
+                  label: Text(
+                    sending ? 'Dispatching...' : 'Send Goal',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -1170,10 +1902,11 @@ class _DockUndockControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Container(
       height: 52,
       decoration: BoxDecoration(
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: colors.border),
         borderRadius: BorderRadius.circular(AppSpacing.buttonRadius),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1187,7 +1920,7 @@ class _DockUndockControl extends StatelessWidget {
               onTap: docking || undocking ? null : onDock,
             ),
           ),
-          Container(width: 1, color: AppColors.border),
+          Container(width: 1, color: colors.border),
           Expanded(
             child: _DockUndockHalf(
               icon: Icons.logout_rounded,
@@ -1217,6 +1950,7 @@ class _DockUndockHalf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return InkWell(
       onTap: onTap,
       child: Center(
@@ -1225,131 +1959,673 @@ class _DockUndockHalf extends StatelessWidget {
                 height: 16,
                 width: 16,
                 child: CircularProgressIndicator(strokeWidth: 2))
-            : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 18, color: AppColors.textPrimary),
-                  const SizedBox(width: 6),
-                  Text(label,
-                      style: const TextStyle(
-                          color: AppColors.textPrimary,
-                          fontWeight: FontWeight.w600)),
-                ],
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 18, color: colors.textPrimary),
+                    const SizedBox(width: 4),
+                    Text(label,
+                        style: TextStyle(
+                            color: colors.textPrimary,
+                            fontWeight: FontWeight.w600)),
+                  ],
+                ),
               ),
       ),
     );
   }
 }
 
-/// A compact "go to a saved location" control — a dropdown of names plus a
-/// Go button, replacing the fuller list card that used to sit here (tapping
-/// a pin directly on the live map above is now the other way to do this;
-/// this is the quicker one when the location you want isn't currently
-/// visible in the map's own viewport).
-class _GoToLocationCard extends StatefulWidget {
-  const _GoToLocationCard({required this.onGoTo});
+/// Model representing an individual destination option in the Direct Go dropdown.
+class _DirectDestination {
+  const _DirectDestination({
+    required this.id,
+    required this.label,
+    required this.isNode,
+    required this.data,
+  });
 
-  final void Function(Map<String, dynamic>) onGoTo;
-
-  @override
-  State<_GoToLocationCard> createState() => _GoToLocationCardState();
+  final String id;
+  final String label;
+  final bool isNode;
+  final Map<String, dynamic> data;
 }
 
-class _GoToLocationCardState extends State<_GoToLocationCard> {
-  String? _selected;
+/// Dual navigation dispatchers:
+/// 1. Direct Go Dispatcher: direct compute and go to saved locations or road nodes.
+/// 2. Road Network Dispatcher: topological route navigation along named road
+///    network nodes and edges with Nav2 RouteServer blockage & reroute policy.
+class _NavigationDispatcherCard extends StatefulWidget {
+  const _NavigationDispatcherCard({
+    required this.onDirectGo,
+    required this.onDispatchRoute,
+    this.selectedRoadNodeId,
+  });
+
+  final Future<void> Function(Map<String, dynamic> location) onDirectGo;
+  final Future<void> Function({
+    int? nodeId,
+    String? waypointName,
+    String reroutePolicy,
+    double waitTimeoutSec,
+  }) onDispatchRoute;
+  final int? selectedRoadNodeId;
+
+  @override
+  State<_NavigationDispatcherCard> createState() =>
+      _NavigationDispatcherCardState();
+}
+
+class _NavigationDispatcherCardState extends State<_NavigationDispatcherCard> {
+  int _dispatcherMode = 0; // 0 = Direct Go (Locations & Nodes), 1 = Road Network Route
+  String? _selectedDirectId;
+  int? _selectedRoadNodeId;
+  String _reroutePolicy = 'wait_then_reroute';
+  double _waitTimeoutSec = 5.0;
+  bool _dispatching = false;
+  bool _directDispatching = false;
+
+  @override
+  void didUpdateWidget(covariant _NavigationDispatcherCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedRoadNodeId != null &&
+        widget.selectedRoadNodeId != oldWidget.selectedRoadNodeId) {
+      if (_dispatcherMode == 0) {
+        _selectedDirectId = 'node:${widget.selectedRoadNodeId}';
+      } else {
+        _selectedRoadNodeId = widget.selectedRoadNodeId;
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Card(
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: colors.border.withValues(alpha: 0.7)),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: ValueListenableBuilder<List<Map<String, dynamic>>?>(
-          valueListenable: LocationsController.instance,
-          builder: (context, locations, _) {
-            final list = locations ?? const <Map<String, dynamic>>[];
-            final names = [for (final l in list) l['name'] as String? ?? ''];
-            if (_selected != null && !names.contains(_selected)) {
-              _selected = null;
-            }
-            return Row(
-              children: [
-                const Icon(Icons.place_rounded, color: AppColors.primary),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _selected,
-                    isExpanded: true,
-                    hint: Text(list.isEmpty
-                        ? 'No saved locations yet'
-                        : 'Where should the robot go?'),
-                    decoration: const InputDecoration(
-                        border: InputBorder.none, isDense: true),
-                    items: [
-                      for (final item in list) ...[
-                        () {
-                          final name = (item['name'] as String?) ?? '';
-                          final isCharger = item['isCharger'] == true ||
-                              name.toLowerCase().contains('dock') ||
-                              name.toLowerCase().contains('charge');
-                          final isParking = item['isParking'] == true ||
-                              name.toLowerCase().contains('park');
-                          final isStandoff = item['type'] == 'standoff' ||
-                              name.toLowerCase().contains('standoff');
-                          final x = (item['x'] as num?)?.toDouble() ?? 0.0;
-                          final y = (item['y'] as num?)?.toDouble() ?? 0.0;
-
-                          IconData icon = Icons.place_rounded;
-                          Color iconColor = AppColors.primary;
-                          if (isCharger) {
-                            icon = Icons.bolt_rounded;
-                            iconColor = const Color(0xFFEAB308);
-                          } else if (isParking) {
-                            icon = Icons.local_parking_rounded;
-                            iconColor = const Color(0xFF10B981);
-                          } else if (isStandoff) {
-                            icon = Icons.gps_fixed_rounded;
-                            iconColor = const Color(0xFF06B6D4);
-                          }
-
-                          return DropdownMenuItem<String>(
-                            value: name,
-                            child: Row(
-                              children: [
-                                Icon(icon, size: 16, color: iconColor),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    name,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Mode Switcher Header with high-contrast active styling
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: colors.surfaceSunken,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: colors.border),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() => _dispatcherMode = 0),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeInOut,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: _dispatcherMode == 0
+                              ? colors.primary
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          boxShadow: _dispatcherMode == 0
+                              ? [
+                                  BoxShadow(
+                                    color: colors.primary.withValues(alpha: 0.35),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
                                   ),
+                                ]
+                              : null,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.place_rounded,
+                              size: 16,
+                              color: _dispatcherMode == 0
+                                  ? Colors.white
+                                  : colors.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Direct Go',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: _dispatcherMode == 0
+                                    ? FontWeight.bold
+                                    : FontWeight.w500,
+                                color: _dispatcherMode == 0
+                                    ? Colors.white
+                                    : colors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => setState(() => _dispatcherMode = 1),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        curve: Curves.easeInOut,
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        decoration: BoxDecoration(
+                          color: _dispatcherMode == 1
+                              ? colors.primary
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(8),
+                          boxShadow: _dispatcherMode == 1
+                              ? [
+                                  BoxShadow(
+                                    color: colors.primary.withValues(alpha: 0.35),
+                                    blurRadius: 4,
+                                    offset: const Offset(0, 1),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.alt_route_rounded,
+                              size: 16,
+                              color: _dispatcherMode == 1
+                                  ? Colors.white
+                                  : colors.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Road Route',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: _dispatcherMode == 1
+                                    ? FontWeight.bold
+                                    : FontWeight.w500,
+                                color: _dispatcherMode == 1
+                                    ? Colors.white
+                                    : colors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+
+            // Content for Mode 0: Direct Compute & Go (Saved Locations & Route Nodes)
+            if (_dispatcherMode == 0) ...[
+              ValueListenableBuilder<List<Map<String, dynamic>>?>(
+                valueListenable: LocationsController.instance,
+                builder: (context, locations, _) {
+                  return ValueListenableBuilder<RoadNetwork?>(
+                    valueListenable: RoadNetworkController.instance,
+                    builder: (context, roadNetwork, _) {
+                      final locList = locations ?? const <Map<String, dynamic>>[];
+                      final nodesList = roadNetwork?.nodes ?? const <RoadNode>[];
+
+                      final uniqueDestinations = <String, _DirectDestination>{};
+                      for (final l in locList) {
+                        final rawName = (l['name'] as String? ?? '').trim();
+                        final lowerName = rawName.toLowerCase();
+                        final locType = (l['type'] as String? ?? '').toLowerCase();
+                        if (locType == 'dock' ||
+                            lowerName == 'charging dock' ||
+                            lowerName == 'dock standoff' ||
+                            lowerName.contains('standoff') ||
+                            lowerName.contains('dock zone')) {
+                          continue;
+                        }
+                        final id = 'loc:$rawName';
+                        if (!uniqueDestinations.containsKey(id)) {
+                          uniqueDestinations[id] = _DirectDestination(
+                            id: id,
+                            label: rawName.isNotEmpty ? rawName : 'Unnamed Location',
+                            isNode: false,
+                            data: l,
+                          );
+                        }
+                      }
+                      for (final n in nodesList) {
+                        final id = 'node:${n.id}';
+                        if (!uniqueDestinations.containsKey(id)) {
+                          uniqueDestinations[id] = _DirectDestination(
+                            id: id,
+                            label: '${n.name} (#${n.id})',
+                            isNode: true,
+                            data: {
+                              'name': n.name,
+                              'x': n.x,
+                              'y': n.y,
+                              'theta': 0.0,
+                              'node_id': n.id,
+                              'is_node': true,
+                            },
+                          );
+                        }
+                      }
+                      final List<_DirectDestination> destinations = uniqueDestinations.values.toList();
+
+                      if (_selectedDirectId != null &&
+                          !destinations.any((d) => d.id == _selectedDirectId)) {
+                        _selectedDirectId = null;
+                      }
+
+                      return Row(
+                        children: [
+                          Icon(Icons.place_rounded, color: colors.primary, size: 20),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _selectedDirectId,
+                              isExpanded: true,
+                              dropdownColor: colors.surface,
+                              iconEnabledColor: colors.primary,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                                color: colors.textPrimary,
+                              ),
+                              hint: Text(
+                                destinations.isEmpty
+                                    ? 'No locations or nodes available'
+                                    : 'Select target (location or node)...',
+                                style: TextStyle(
+                                    color: colors.textSecondary, fontSize: 13),
+                              ),
+                              decoration: InputDecoration(
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                isDense: true,
+                                filled: true,
+                                fillColor: colors.surfaceSunken,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(color: colors.border),
                                 ),
-                                Text(
-                                  '(${x.toStringAsFixed(1)}, ${y.toStringAsFixed(1)})',
-                                  style: const TextStyle(fontSize: 11, color: AppColors.textTertiary),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide: BorderSide(color: colors.border),
+                                ),
+                              ),
+                              items: [
+                                for (final d in destinations)
+                                  DropdownMenuItem<String>(
+                                    value: d.id,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          d.isNode
+                                              ? Icons.adjust_rounded
+                                              : (d.label.toLowerCase().contains('dock')
+                                                  ? Icons.ev_station_rounded
+                                                  : Icons.place_rounded),
+                                          size: 15,
+                                          color: d.isNode
+                                              ? colors.accent
+                                              : colors.primary,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            d.label,
+                                            style: TextStyle(
+                                                color: colors.textPrimary,
+                                                fontSize: 13,
+                                                fontWeight: FontWeight.w500),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: (d.isNode
+                                                    ? colors.accent
+                                                    : colors.primary)
+                                                .withValues(alpha: 0.12),
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            border: Border.all(
+                                              color: (d.isNode
+                                                      ? colors.accent
+                                                      : colors.primary)
+                                                  .withValues(alpha: 0.3),
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            d.isNode ? 'Node' : 'Location',
+                                            style: TextStyle(
+                                              fontSize: 9.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: d.isNode
+                                                  ? colors.accent
+                                                  : colors.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                              onChanged: destinations.isEmpty || _directDispatching
+                                  ? null
+                                  : (v) => setState(() => _selectedDirectId = v),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: _selectedDirectId == null || _directDispatching
+                                ? null
+                                : () async {
+                                    final dest = destinations.firstWhere(
+                                        (d) => d.id == _selectedDirectId);
+                                    setState(() => _directDispatching = true);
+                                    try {
+                                      await widget.onDirectGo(dest.data);
+                                    } finally {
+                                      if (mounted) {
+                                        setState(() => _directDispatching = false);
+                                      }
+                                    }
+                                  },
+                            icon: _directDispatching
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.near_me_rounded, size: 16),
+                            label: Text(_directDispatching ? 'Going...' : 'Go'),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Direct compute & move to location or route node across free space.',
+                style: TextStyle(fontSize: 11, color: colors.textSecondary),
+              ),
+            ]
+            // Content for Mode 1: Road Network Route Dispatcher (Shows ONLY Road Nodes)
+            else ...[
+              ValueListenableBuilder<RoadNetwork?>(
+                valueListenable: RoadNetworkController.instance,
+                builder: (context, roadNetwork, _) {
+                  final nodes = roadNetwork?.nodes ?? const <RoadNode>[];
+                  if (_selectedRoadNodeId != null &&
+                      !nodes.any((n) => n.id == _selectedRoadNodeId)) {
+                    _selectedRoadNodeId = null;
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DropdownButtonFormField<int>(
+                        initialValue: _selectedRoadNodeId,
+                        isExpanded: true,
+                        dropdownColor: colors.surface,
+                        iconEnabledColor: colors.primary,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: colors.textPrimary,
+                        ),
+                        hint: Text(
+                          nodes.isEmpty
+                              ? 'No route nodes on this map'
+                              : 'Select junction node...',
+                          style: TextStyle(
+                              color: colors.textSecondary, fontSize: 13),
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Target Junction Node',
+                          labelStyle: TextStyle(
+                              fontSize: 12, color: colors.textSecondary),
+                          prefixIcon: Icon(Icons.alt_route_rounded,
+                              color: colors.primary, size: 20),
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          isDense: true,
+                          filled: true,
+                          fillColor: colors.surfaceSunken,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: colors.border),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: colors.border),
+                          ),
+                        ),
+                        items: [
+                          for (final node in nodes)
+                            DropdownMenuItem<int>(
+                              value: node.id,
+                              child: Row(
+                                children: [
+                                  Icon(Icons.adjust_rounded,
+                                      size: 15, color: colors.primary),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      '${node.name} (#${node.id})',
+                                      style: TextStyle(
+                                          color: colors.textPrimary,
+                                          fontSize: 13),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                        onChanged: nodes.isEmpty
+                            ? null
+                            : (v) =>
+                                setState(() => _selectedRoadNodeId = v),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+
+                      // Route Options: Blockage Policy & Timeout
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: _reroutePolicy,
+                              isExpanded: true,
+                              dropdownColor: colors.surface,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: colors.textPrimary,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Obstacle Policy',
+                                labelStyle: TextStyle(
+                                    fontSize: 11,
+                                    color: colors.textSecondary),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 6),
+                                isDense: true,
+                                filled: true,
+                                fillColor: colors.surfaceSunken,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide:
+                                      BorderSide(color: colors.border),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide:
+                                      BorderSide(color: colors.border),
+                                ),
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 'wait_then_reroute',
+                                  child: Text('Wait 5s & Detour',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'immediate',
+                                  child: Text('Immediate Detour',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                DropdownMenuItem(
+                                  value: 'halt_only',
+                                  child: Text('Wait Only (Strict)',
+                                      style: TextStyle(fontSize: 12)),
                                 ),
                               ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _reroutePolicy = v);
+                                }
+                              },
                             ),
-                          );
-                        }(),
-                      ],
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            flex: 2,
+                            child: DropdownButtonFormField<double>(
+                              initialValue: _waitTimeoutSec,
+                              isExpanded: true,
+                              dropdownColor: colors.surface,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: colors.textPrimary,
+                              ),
+                              decoration: InputDecoration(
+                                labelText: 'Timeout',
+                                labelStyle: TextStyle(
+                                    fontSize: 11,
+                                    color: colors.textSecondary),
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 6),
+                                isDense: true,
+                                filled: true,
+                                fillColor: colors.surfaceSunken,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide:
+                                      BorderSide(color: colors.border),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                  borderSide:
+                                      BorderSide(color: colors.border),
+                                ),
+                              ),
+                              items: const [
+                                DropdownMenuItem(
+                                  value: 3.0,
+                                  child: Text('3s',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                DropdownMenuItem(
+                                  value: 5.0,
+                                  child: Text('5s',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                                DropdownMenuItem(
+                                  value: 10.0,
+                                  child: Text('10s',
+                                      style: TextStyle(fontSize: 12)),
+                                ),
+                              ],
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _waitTimeoutSec = v);
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
+                        onPressed: _selectedRoadNodeId == null || _dispatching
+                            ? null
+                            : () async {
+                                setState(() => _dispatching = true);
+                                try {
+                                  await widget.onDispatchRoute(
+                                    nodeId: _selectedRoadNodeId!,
+                                    reroutePolicy: _reroutePolicy,
+                                    waitTimeoutSec: _waitTimeoutSec,
+                                  );
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _dispatching = false);
+                                  }
+                                }
+                              },
+                        icon: _dispatching
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.route_rounded, size: 18),
+                        label: Text(_dispatching
+                            ? 'Dispatching...'
+                            : 'Dispatch Route'),
+                      ),
                     ],
-                    onChanged: list.isEmpty
-                        ? null
-                        : (v) => setState(() => _selected = v),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                FilledButton(
-                  onPressed: _selected == null
-                      ? null
-                      : () => widget.onGoTo(
-                          list.firstWhere((l) => l['name'] == _selected)),
-                  child: const Text('Go'),
-                ),
-              ],
-            );
-          },
+                  );
+                },
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Topological routing along road network nodes with reroute options.',
+                style: TextStyle(fontSize: 11, color: colors.textSecondary),
+              ),
+            ],
+          ],
         ),
       ),
     );
@@ -1369,8 +2645,9 @@ class _DockBusyOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Container(
-      color: AppColors.surface.withValues(alpha: 0.85),
+      color: colors.surface.withValues(alpha: 0.85),
       child: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1383,12 +2660,147 @@ class _DockBusyOverlay extends StatelessWidget {
             const SizedBox(height: AppSpacing.md),
             Text(label,
                 style:
-                    const TextStyle(fontWeight: FontWeight.w600, fontSize: 16)),
+                    TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: colors.textPrimary)),
             const SizedBox(height: AppSpacing.xs),
-            const Text('Controls are disabled until this finishes.',
-                style: TextStyle(color: AppColors.textSecondary)),
+            Text('Controls are disabled until this finishes.',
+                style: TextStyle(color: colors.textSecondary)),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Safety interlock banner displayed in the teleop cockpit whenever the robot is inside
+/// the dock safety zone or parked at the charging dock. Keeps controls visible while
+/// clearly informing the operator that teleop commands are locked to prevent disturbing
+/// dock contacts, with an instant one-tap action to undock safely to standoff.
+class _DockZoneSafetyBanner extends StatelessWidget {
+  const _DockZoneSafetyBanner({
+    required this.onUndock,
+    this.undocking = false,
+  });
+
+  final VoidCallback onUndock;
+  final bool undocking;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: colors.warning.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colors.warning.withValues(alpha: 0.40),
+          width: 1.5,
+        ),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 360;
+
+          final iconWidget = Container(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: colors.warning.withValues(alpha: 0.20),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.lock_rounded, size: 20, color: colors.warning),
+          );
+
+          final textContent = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 6,
+                runSpacing: 2,
+                children: [
+                  Text(
+                    'Dock Zone Safety Interlock',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: colors.warning.withValues(alpha: 0.25),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      'LOCKED',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: colors.warning,
+                        letterSpacing: 0.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                'Teleop velocity is locked to protect charger contacts. Undock to drive.',
+                style: TextStyle(fontSize: 11, color: colors.textSecondary),
+              ),
+            ],
+          );
+
+          final undockBtn = FilledButton.icon(
+            onPressed: undocking ? null : onUndock,
+            icon: undocking
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                  )
+                : const Icon(Icons.logout_rounded, size: 15),
+            label: Text(
+              undocking ? 'Undocking…' : 'Undock',
+              style: const TextStyle(fontSize: 12),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: colors.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: Size.zero,
+            ),
+          );
+
+          if (isNarrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    iconWidget,
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(child: textContent),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                undockBtn,
+              ],
+            );
+          }
+
+          return Row(
+            children: [
+              iconWidget,
+              const SizedBox(width: AppSpacing.md),
+              Expanded(child: textContent),
+              const SizedBox(width: AppSpacing.sm),
+              undockBtn,
+            ],
+          );
+        },
       ),
     );
   }
@@ -1409,6 +2821,7 @@ class _NavProgressCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final target = navStatus['target'] as Map<String, dynamic>?;
     final destName = (target?['waypoint'] as String?)?.isNotEmpty == true
         ? target!['waypoint'] as String
@@ -1422,10 +2835,10 @@ class _NavProgressCard extends StatelessWidget {
 
     return Card(
       elevation: 2,
-      color: AppColors.surface,
+      color: Theme.of(context).cardColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: AppColors.primary, width: 1.5),
+        side: BorderSide(color: colors.primary, width: 1.5),
       ),
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -1439,27 +2852,27 @@ class _NavProgressCard extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.15),
+                    color: colors.primary.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
-                    children: const [
+                    children: [
                       SizedBox(
                         width: 10,
                         height: 10,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: AppColors.primary,
+                          color: colors.primary,
                         ),
                       ),
-                      SizedBox(width: 6),
+                      const SizedBox(width: 6),
                       Text(
                         'NAVIGATING',
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
-                          color: AppColors.primary,
+                          color: colors.primary,
                         ),
                       ),
                     ],
@@ -1471,10 +2884,10 @@ class _NavProgressCard extends StatelessWidget {
                     'To: $destName',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
-                      color: AppColors.textPrimary,
+                      color: colors.textPrimary,
                     ),
                   ),
                 ),
@@ -1544,10 +2957,11 @@ class _ProgressMetric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 16, color: AppColors.primary),
+        Icon(icon, size: 16, color: colors.primary),
         const SizedBox(width: 6),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1556,14 +2970,14 @@ class _ProgressMetric extends StatelessWidget {
             Text(
               label,
               style:
-                  const TextStyle(fontSize: 10, color: AppColors.textSecondary),
+                  TextStyle(fontSize: 10, color: colors.textSecondary),
             ),
             Text(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.bold,
-                color: AppColors.textPrimary,
+                color: colors.textPrimary,
               ),
             ),
           ],

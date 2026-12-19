@@ -71,6 +71,25 @@ class RobotTelemetryProvider extends ChangeNotifier {
   }
   ChargeStatus? chargeStatus;
   double? linearSpeedMps;
+  double? compassHeadingRad;
+  DateTime _lastCompassNotify = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// Standard compass bearing in degrees [0, 360) clockwise from North
+  /// (converted from ENU yaw where 0 = East, pi/2 = North).
+  double? get compassBearingDeg {
+    final rad = compassHeadingRad;
+    if (rad == null) return null;
+    final deg = 90.0 - (rad * 180.0 / pi);
+    return ((deg % 360.0) + 360.0) % 360.0;
+  }
+
+  /// 8-point cardinal direction label (N, NE, E, SE, S, SW, W, NW).
+  String get compassCardinal {
+    final deg = compassBearingDeg;
+    if (deg == null) return '—';
+    const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    return dirs[((deg + 22.5) / 45.0).floor() % 8];
+  }
   bool localized = false;
   double covX = 0.0;
   double covY = 0.0;
@@ -84,6 +103,25 @@ class RobotTelemetryProvider extends ChangeNotifier {
   }
 
   String? dockStatus;
+  bool inDockZone = false;
+
+  /// True if robot is physically docked, charging, or inside the dock safety zone.
+  /// Used to prevent accidental manual teleop from disturbing dock alignment.
+  bool get isTeleopBlockedInDock =>
+      !isMappingMode &&
+      (inDockZone ||
+          dockStatus == 'docked' ||
+          dockStatus == 'charging' ||
+          dockStatus == 'full');
+
+  /// True when the robot is actively charging, full on the dock, or docked.
+  /// Prevents 100% float/trickle BMS toggling from flickering UI between charging and idle.
+  bool get isDockedOrCharging =>
+      chargeStatus == ChargeStatus.charging ||
+      chargeStatus == ChargeStatus.full ||
+      dockStatus == 'docked' ||
+      dockStatus == 'charging' ||
+      dockStatus == 'full';
   Map<String, dynamic>? batteryDetail;
   double? batteryTemperature;
   double? cpuTemperature;
@@ -136,6 +174,7 @@ class RobotTelemetryProvider extends ChangeNotifier {
 
   void resetForMapping() {
     isMappingMode = true;
+    inDockZone = false;
     localized = false;
     rawPose = null;
     _mapOdomTransform = null;
@@ -339,6 +378,16 @@ class RobotTelemetryProvider extends ChangeNotifier {
           notifyListeners();
         },
       ),
+      Subscriber<std_msgs.Bool>(
+        name: '/dock/in_dock_zone',
+        type: std_msgs.Bool().fullType,
+        ros2: ros2,
+        prototype: std_msgs.Bool(),
+        callback: (msg) {
+          inDockZone = msg.data;
+          notifyListeners();
+        },
+      ),
       Subscriber<std_msgs.StringMessage>(
         name: '/battery/info',
         type: std_msgs.StringMessage().fullType,
@@ -349,6 +398,27 @@ class RobotTelemetryProvider extends ChangeNotifier {
             batteryDetail = jsonDecode(msg.data) as Map<String, dynamic>?;
             notifyListeners();
           } catch (_) {}
+        },
+      ),
+      Subscriber<std_msgs.Float64>(
+        name: '/imu/heading',
+        type: std_msgs.Float64().fullType,
+        ros2: ros2,
+        prototype: std_msgs.Float64(),
+        callback: (msg) {
+          final next = msg.data.toDouble();
+          if (next.isNaN || next.isInfinite) return;
+          final prev = compassHeadingRad;
+          final now = DateTime.now();
+          if (prev == null ||
+              ((next - prev).abs() >= 0.015 &&
+                  now.difference(_lastCompassNotify).inMilliseconds >= 80)) {
+            compassHeadingRad = next;
+            _lastCompassNotify = now;
+            notifyListeners();
+          } else {
+            compassHeadingRad = next;
+          }
         },
       ),
     ]);

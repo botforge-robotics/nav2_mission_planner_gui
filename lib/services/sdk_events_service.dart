@@ -9,22 +9,58 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 /// severity field, so it's derived here from the event name's own suffix —
 /// real categorization of a real name, not an invented value.
 class SdkEvent {
-  const SdkEvent(
-      {required this.name, required this.data, required this.receivedAt});
+  const SdkEvent({
+    required this.name,
+    required this.data,
+    required this.receivedAt,
+    this.title,
+    this.description,
+    this.backendLog,
+    this.severityOverride,
+  });
 
   final String name;
   final Map<String, dynamic> data;
   final DateTime receivedAt;
+  final String? title;
+  final String? description;
+  final String? backendLog;
+  final SdkEventSeverity? severityOverride;
+
+  factory SdkEvent.fromPersistedLog(Map<String, dynamic> raw) {
+    final tsSec = (raw['ts'] as num?)?.toDouble() ??
+        (DateTime.now().millisecondsSinceEpoch / 1000.0);
+    final sevStr = (raw['severity'] as String?)?.toLowerCase() ?? 'info';
+    final sev = switch (sevStr) {
+      'critical' => SdkEventSeverity.critical,
+      'warning' => SdkEventSeverity.warning,
+      _ => SdkEventSeverity.info,
+    };
+    return SdkEvent(
+      name: (raw['event'] as String?) ?? 'unknown.event',
+      data: (raw['data'] as Map?)?.cast<String, dynamic>() ?? const {},
+      receivedAt: DateTime.fromMillisecondsSinceEpoch((tsSec * 1000).round()),
+      title: raw['title'] as String?,
+      description: raw['description'] as String?,
+      backendLog: raw['backend_log'] as String?,
+      severityOverride: sev,
+    );
+  }
 
   SdkEventSeverity get severity {
+    if (severityOverride != null) return severityOverride!;
     if (name.endsWith('.failed') ||
         name.endsWith('.error') ||
-        name == 'localization.lost') {
+        name == 'localization.lost' ||
+        name == 'sensor.timeout' ||
+        name == 'safety.estop' ||
+        name == 'battery.critical') {
       return SdkEventSeverity.critical;
     }
     if (name.endsWith('.low') ||
         name.endsWith('.lost') ||
         name.contains('slip') ||
+        name == 'localization.degraded' ||
         (name == 'mission.paused' && data['reason'] == 'low_battery')) {
       return SdkEventSeverity.warning;
     }
@@ -32,6 +68,7 @@ class SdkEvent {
   }
 
   String get message {
+    if (title != null && title!.isNotEmpty) return title!;
     final msg = data['message'];
     if (msg is String && msg.isNotEmpty) return msg;
     if (name == 'mission.paused') {
@@ -49,6 +86,38 @@ class SdkEvent {
       return 'Mission resumed';
     }
     return name;
+  }
+
+  String get displayTitle {
+    if (title != null && title!.isNotEmpty) return title!;
+    return switch (name) {
+      'localization.lost' => 'Robot Position Lost (Dislocation)',
+      'navigation.failed' => 'Navigation Failed',
+      'dock.failed' => 'Auto-Docking Failed',
+      'undock.failed' => 'Undocking Failed',
+      'mission.failed' => 'Autonomous Mission Failed',
+      'sensor.timeout' => 'Sensor Timeout',
+      'battery.low' => 'Battery Low',
+      'safety.estop' => 'Emergency Stop Engaged',
+      _ => name.replaceAll('.', ' · ').replaceAll('_', ' '),
+    };
+  }
+
+  String get displayDescription {
+    if (description != null && description!.isNotEmpty) return description!;
+    final msg = data['message'];
+    if (msg is String && msg.isNotEmpty) return msg;
+    final reason = data['reason'];
+    if (reason is String && reason.isNotEmpty) return reason;
+    return 'Event "$name" reported by robot backend.';
+  }
+
+  String get displayBackendLog {
+    if (backendLog != null && backendLog!.isNotEmpty) return backendLog!;
+    return 'timestamp: ${receivedAt.toUtc().toIso8601String()}\n'
+        'event: $name\n'
+        'severity: ${severity.name.toUpperCase()}\n'
+        'payload: ${jsonEncode(data)}';
   }
 }
 

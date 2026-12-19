@@ -9,20 +9,27 @@ import '../../models/map_zone.dart';
 import '../../providers/connection_provider.dart';
 import '../../providers/fleet_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
+import '../../services/active_map_controller.dart';
+import '../../services/dock_pose_controller.dart';
 import '../../services/locations_controller.dart';
 import '../../services/map_layers_controller.dart';
 import '../../services/sdk_api_service.dart';
+import '../../services/road_network_controller.dart';
 import '../../services/zones_controller.dart';
+import '../../models/road_network.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/breakpoints.dart';
 import '../../utils/localize_at_dock.dart';
+import '../../widgets/map/micro_adjustment_hud.dart';
 import '../../widgets/map/not_localized_banner.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
+import '../../widgets/map/goal_pose_validator.dart';
 import '../../widgets/navigation/dock_action_sheet.dart';
 import '../../widgets/navigation/go_to_confirm_sheet.dart';
 import '../dock/dock_position_editor_screen.dart';
 import 'create_map_screen.dart';
 import 'traffic_editor_screen.dart';
+import 'map_editor_screen.dart';
 
 /// Reference §5's Map View (2D) — the currently-active map, live, with the
 /// robot's position, plus real controls: zoom, a Layers panel (dock,
@@ -65,6 +72,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
   bool _savingZone = false;
   String? _activeMapName;
 
+  bool _roadNetworkEditorMode = false;
+  int? _selectedRoadNodeId;
+  int? _selectedRoadEdgeId;
+  int? _linkingStartNodeId;
+  bool _addingRoadNodeMode = false;
+  bool _savingRoadNetwork = false;
+
   bool _drawingLaneMode = false;
   List<Offset> _laneDraftPoints = [];
   double _laneDraftWidth = 0.4;
@@ -95,10 +109,35 @@ class _MapViewScreenState extends State<MapViewScreen> {
     MapLayersController.instance.addListener(_onSharedStateChanged);
     LocationsController.instance.addListener(_onSharedStateChanged);
     ZonesController.instance.addListener(_onSharedStateChanged);
+    RoadNetworkController.instance.addListener(_onSharedStateChanged);
+    DockPoseController.instance.addListener(_onDockPoseChanged);
+    ActiveMapController.instance.addListener(_onActiveMapChanged);
+    _activeMapName = ActiveMapController.instance.activeMap;
+  }
+
+  void _onActiveMapChanged() {
+    if (!mounted) return;
+    final map = ActiveMapController.instance.activeMap;
+    if (map != null && map != _activeMapName) {
+      setState(() => _activeMapName = map);
+      final api = _apiFor(context.read<ConnectionProvider>().robot?.ip);
+      if (api != null) {
+        _loadActiveMapAndZones(api);
+      }
+    }
   }
 
   void _onSharedStateChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _onDockPoseChanged() {
+    if (!mounted) return;
+    final data = DockPoseController.instance.value;
+    setState(() {
+      _dockPose = data.dock;
+      _standoffPose = data.standoff;
+    });
   }
 
   Future<void> _loadActiveMapAndZones(SdkApiService api) async {
@@ -106,8 +145,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
       final mapName = await api.getCurrentMap();
       if (mounted) setState(() => _activeMapName = mapName);
       await ZonesController.instance.refresh(api, map: mapName);
+      await RoadNetworkController.instance.refresh(api, map: mapName);
     } catch (_) {
       await ZonesController.instance.refresh(api);
+      await RoadNetworkController.instance.refresh(api);
     }
   }
 
@@ -123,32 +164,12 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
     if (api == null) return;
-    final dock = await fetchDockPose(api);
-    if (!mounted || dock == null) return;
-
-    // Resolve standoff from locations if available, else 0.70m forward along dock
-    ({double x, double y, double theta})? standoff;
-    final locs = LocationsController.instance.value ?? [];
-    for (final loc in locs) {
-      if (loc['name'] == 'Dock Standoff') {
-        final x = (loc['x'] as num?)?.toDouble();
-        final y = (loc['y'] as num?)?.toDouble();
-        final theta = (loc['theta'] as num?)?.toDouble() ?? 0.0;
-        if (x != null && y != null) {
-          standoff = (x: x, y: y, theta: theta);
-          break;
-        }
-      }
-    }
-    standoff ??= (
-      x: dock.x + 0.70 * cos(dock.theta),
-      y: dock.y + 0.70 * sin(dock.theta),
-      theta: dock.theta,
-    );
-
+    await DockPoseController.instance.refresh(api);
+    if (!mounted) return;
+    final data = DockPoseController.instance.value;
     setState(() {
-      _dockPose = dock;
-      _standoffPose = standoff;
+      _dockPose = data.dock;
+      _standoffPose = data.standoff;
     });
   }
 
@@ -157,6 +178,9 @@ class _MapViewScreenState extends State<MapViewScreen> {
     MapLayersController.instance.removeListener(_onSharedStateChanged);
     LocationsController.instance.removeListener(_onSharedStateChanged);
     ZonesController.instance.removeListener(_onSharedStateChanged);
+    RoadNetworkController.instance.removeListener(_onSharedStateChanged);
+    DockPoseController.instance.removeListener(_onDockPoseChanged);
+    ActiveMapController.instance.removeListener(_onActiveMapChanged);
     _transformController.dispose();
     super.dispose();
   }
@@ -379,11 +403,25 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }
   }
 
-  void _onLaneCanvasClick(Offset world) {
-    if (!_drawingLaneMode) return;
-    setState(() {
-      _laneDraftPoints = [..._laneDraftPoints, world];
-    });
+  void _onMapCanvasClick(Offset world) {
+    if (_drawingLaneMode) {
+      setState(() {
+        _laneDraftPoints = [..._laneDraftPoints, world];
+      });
+      return;
+    }
+    if (_roadNetworkEditorMode) {
+      if (_addingRoadNodeMode) {
+        _onAddRoadNodeAt(world.dx, world.dy);
+        return;
+      }
+      setState(() {
+        _selectedRoadNodeId = null;
+        _selectedRoadEdgeId = null;
+        _linkingStartNodeId = null;
+      });
+      return;
+    }
   }
 
   void _undoLanePoint() {
@@ -766,6 +804,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         'Pins for every saved location'),
                     tile(MapLayer.zones, Icons.polyline_rounded, 'Map Zones',
                         'Restricted areas, speed limits & corridors'),
+                    tile(MapLayer.roadNetwork, Icons.alt_route_rounded, 'Road Network',
+                        'Nav2 topological roadway graph & speed limits'),
                     tile(MapLayer.path, Icons.route_rounded, 'Planned Path',
                         "The navigation stack's current route"),
                     tile(
@@ -788,7 +828,134 @@ class _MapViewScreenState extends State<MapViewScreen> {
     );
   }
 
-
+  Future<void> _openSavedLocationsSheet() async {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => Material(
+        color: Colors.transparent,
+        child: SafeArea(
+          child: ValueListenableBuilder<List<Map<String, dynamic>>?>(
+            valueListenable: LocationsController.instance,
+            builder: (context, locations, _) {
+            if (locations == null || locations.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(AppSpacing.xl),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.place_outlined,
+                          size: 40, color: AppColors.textTertiary),
+                      SizedBox(height: AppSpacing.sm),
+                      Text(
+                        'No saved locations on this map.',
+                        style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontWeight: FontWeight.w600),
+                      ),
+                      SizedBox(height: AppSpacing.xs),
+                      Text(
+                        'Use "Save Location" in the map tools to add one.',
+                        style: TextStyle(
+                            fontSize: 12, color: AppColors.textTertiary),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.place_rounded,
+                          size: 20, color: AppColors.primary),
+                      const SizedBox(width: AppSpacing.sm),
+                      Text(
+                        'Saved Locations (${locations.length})',
+                        style: const TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    itemCount: locations.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(height: AppSpacing.xs),
+                    itemBuilder: (context, i) {
+                      final sheetColors = AppColors.of(context);
+                      final loc = locations[i];
+                      final name = loc['name'] as String? ?? '';
+                      final x = (loc['x'] as num?)?.toDouble() ?? 0.0;
+                      final y = (loc['y'] as num?)?.toDouble() ?? 0.0;
+                      return Card(
+                        margin: EdgeInsets.zero,
+                        elevation: 0,
+                        color: sheetColors.surfaceSunken,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          side: BorderSide(color: sheetColors.border),
+                        ),
+                        child: ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.pin_drop_rounded,
+                              color: AppColors.primary),
+                          title: Text(name,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold)),
+                          subtitle: Text(
+                            '(${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})',
+                            style: TextStyle(
+                                color: sheetColors.textSecondary,
+                                fontSize: 12),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    size: 20, color: AppColors.danger),
+                                tooltip: 'Delete location',
+                                onPressed: () {
+                                  Navigator.pop(sheetContext);
+                                  _onLocationDelete(loc);
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.navigation_rounded,
+                                    size: 20, color: AppColors.accent),
+                                tooltip: 'Navigate here',
+                                onPressed: () {
+                                  Navigator.pop(sheetContext);
+                                  _onLocationTapped(loc);
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+  }
 
   Future<void> _openLocalizeOptions() async {
     final choice = await showModalBottomSheet<String>(
@@ -825,18 +992,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
             ),
             ListTile(
               leading:
-                  const Icon(Icons.sync_rounded, color: AppColors.accent),
-              title: const Text('Auto-Relocalize (360° Spin)'),
+                  const Icon(Icons.radar_rounded, color: AppColors.accent),
+              title: const Text('Global Search & Auto-Scan'),
               subtitle: const Text(
-                  'Autonomous in-place rotation to disperse and converge particles'),
-              onTap: () => Navigator.of(sheetContext).pop('auto_spin'),
-            ),
-            ListTile(
-              leading:
-                  const Icon(Icons.blur_on_rounded, color: AppColors.warning),
-              title: const Text('Global Relocalize (Disperse Only)'),
-              subtitle: const Text(
-                  'Disperse particles across map to recover from slip or strike'),
+                  'Autonomous multi-cycle scan to disperse and converge AMCL particles'),
               onTap: () => Navigator.of(sheetContext).pop('global'),
             ),
             const SizedBox(height: AppSpacing.sm),
@@ -847,9 +1006,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
     if (!mounted || choice == null) return;
     if (choice == 'dock') {
       await _localizeAtDock();
-    } else if (choice == 'auto_spin') {
-      await _autoRelocalize360();
-    } else if (choice == 'global') {
+    } else if (choice == 'auto_spin' || choice == 'global') {
       await _globalRelocalize();
     } else {
       setState(() {
@@ -858,6 +1015,308 @@ class _MapViewScreenState extends State<MapViewScreen> {
         _draftPose = null;
       });
     }
+  }
+
+  void _onRoadNodeTap(RoadNode node) {
+    if (_linkingStartNodeId != null) {
+      if (_linkingStartNodeId == node.id) {
+        // Tapped the same start node: deselect linking
+        setState(() => _linkingStartNodeId = null);
+        return;
+      }
+      final start = _linkingStartNodeId!;
+      // Instantly connect nodes without modal dialog, enabling continuous chain connecting!
+      _connectRoadNodes(start, node.id);
+      return;
+    }
+    setState(() {
+      _selectedRoadNodeId = node.id;
+      _selectedRoadEdgeId = null;
+      _roadNetworkEditorMode = true;
+    });
+  }
+
+  void _onRoadEdgeTap(RoadEdge edge) {
+    setState(() {
+      _selectedRoadEdgeId = edge.id;
+      _selectedRoadNodeId = null;
+      _roadNetworkEditorMode = true;
+    });
+  }
+
+  void _onRoadNodeMoved(int nodeId, double x, double y) {
+    final rn = RoadNetworkController.instance.value;
+    if (rn == null) return;
+    final nodes = List<RoadNode>.from(rn.nodes);
+    final idx = nodes.indexWhere((n) => n.id == nodeId);
+    if (idx == -1) return;
+    nodes[idx] = nodes[idx].copyWith(x: x, y: y);
+    RoadNetworkController.instance.value = rn.copyWith(nodes: nodes);
+    setState(() {});
+  }
+
+  Future<void> _onRoadNodeMoveEnd() async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    final rn = RoadNetworkController.instance.value;
+    if (api == null || rn == null) return;
+    setState(() => _savingRoadNetwork = true);
+    try {
+      await RoadNetworkController.instance.saveRoadNetwork(api, rn, map: _activeMapName);
+    } catch (e) {
+      debugPrint('Failed to save road node: $e');
+    } finally {
+      if (mounted) setState(() => _savingRoadNetwork = false);
+    }
+  }
+
+  Future<void> _onAddRoadNodeAt(double x, double y) async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    if (api == null) return;
+    final current = RoadNetworkController.instance.value ?? RoadNetwork(mapName: _activeMapName ?? 'default');
+    final nextId = current.nextAvailableNodeId;
+    final newNode = RoadNode(id: nextId, name: 'Node $nextId', x: x, y: y);
+    final updated = current.copyWith(nodes: [...current.nodes, newNode]);
+    RoadNetworkController.instance.value = updated;
+    setState(() {
+      _selectedRoadNodeId = nextId;
+      // IMPORTANT: Keep _addingRoadNodeMode = true for continuous junction placement!
+      _savingRoadNetwork = true;
+    });
+    try {
+      await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+    } catch (e) {
+      debugPrint('Failed to save new road node: $e');
+    } finally {
+      if (mounted) setState(() => _savingRoadNetwork = false);
+    }
+  }
+
+  Future<void> _connectRoadNodes(int startId, int endId, {bool bidirectional = true, double? speedLimit}) async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    final current = RoadNetworkController.instance.value ?? RoadNetwork(mapName: _activeMapName ?? 'default');
+
+    final existing = current.edges.where((e) =>
+        (e.startId == startId && e.endId == endId) ||
+        (e.bidirectional && e.startId == endId && e.endId == startId)).firstOrNull;
+    if (existing != null) {
+      setState(() {
+        _linkingStartNodeId = endId; // Keep chain connection active
+        _selectedRoadEdgeId = existing.id;
+        _selectedRoadNodeId = null;
+      });
+      return;
+    }
+
+    final nextEdgeId = current.nextAvailableEdgeId;
+    final newEdge = RoadEdge(
+      id: nextEdgeId,
+      startId: startId,
+      endId: endId,
+      bidirectional: bidirectional,
+      speedLimit: speedLimit,
+    );
+    final updated = current.copyWith(edges: [...current.edges, newEdge]);
+    RoadNetworkController.instance.value = updated;
+    setState(() {
+      _selectedRoadEdgeId = nextEdgeId;
+      _selectedRoadNodeId = null;
+      _linkingStartNodeId = endId; // CHAIN CONNECT: Next tap connects from endId!
+      _savingRoadNetwork = true;
+    });
+    if (api != null) {
+      try {
+        await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+      } catch (e) {
+        debugPrint('Failed to save road edge: $e');
+      } finally {
+        if (mounted) setState(() => _savingRoadNetwork = false);
+      }
+    }
+  }
+
+  Future<void> _toggleEdgeDirection(int edgeId) async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    final current = RoadNetworkController.instance.value;
+    if (current == null || api == null) return;
+    final edges = List<RoadEdge>.from(current.edges);
+    final idx = edges.indexWhere((e) => e.id == edgeId);
+    if (idx == -1) return;
+    final curr = edges[idx];
+    edges[idx] = curr.copyWith(bidirectional: !curr.bidirectional);
+    final updated = current.copyWith(edges: edges);
+    RoadNetworkController.instance.value = updated;
+    setState(() => _savingRoadNetwork = true);
+    try {
+      await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+    } finally {
+      if (mounted) setState(() => _savingRoadNetwork = false);
+    }
+  }
+
+  Future<void> _setEdgeSpeedLimit(int edgeId, double? speedLimit) async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    final current = RoadNetworkController.instance.value;
+    if (current == null || api == null) return;
+    final edges = List<RoadEdge>.from(current.edges);
+    final idx = edges.indexWhere((e) => e.id == edgeId);
+    if (idx == -1) return;
+    final curr = edges[idx];
+    edges[idx] = curr.copyWith(speedLimit: speedLimit);
+    final updated = current.copyWith(edges: edges);
+    RoadNetworkController.instance.value = updated;
+    setState(() => _savingRoadNetwork = true);
+    try {
+      await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+    } finally {
+      if (mounted) setState(() => _savingRoadNetwork = false);
+    }
+  }
+
+  Future<void> _renameSelectedRoadNode() async {
+    final nodeId = _selectedRoadNodeId;
+    if (nodeId == null) return;
+    final current = RoadNetworkController.instance.value;
+    final node = current?.nodes.where((n) => n.id == nodeId).firstOrNull;
+    if (node == null) return;
+
+    final ctrl = TextEditingController(text: node.name);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.edit_note_rounded, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Text('Rename Junction #${node.id}'),
+          ],
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Junction / Station Name',
+            hintText: 'e.g. Main Lobby, Station A, Dock Approach',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogCtx, ctrl.text.trim()),
+            child: const Text('Save Name'),
+          ),
+        ],
+      ),
+    );
+
+    if (newName != null && newName.isNotEmpty && newName != node.name) {
+      final updatedNodes = current!.nodes.map((n) => n.id == node.id ? n.copyWith(name: newName) : n).toList();
+      final updated = current.copyWith(nodes: updatedNodes);
+      RoadNetworkController.instance.value = updated;
+      if (!mounted) return;
+      final ip = context.read<ConnectionProvider>().robot?.ip;
+      final api = _apiFor(ip);
+      if (api != null) {
+        setState(() => _savingRoadNetwork = true);
+        try {
+          await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+        } catch (e) {
+          debugPrint('Failed to save renamed road node: $e');
+        } finally {
+          if (mounted) setState(() => _savingRoadNetwork = false);
+        }
+      }
+    }
+  }
+
+  Future<void> _deleteSelectedRoadElement() async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    final current = RoadNetworkController.instance.value;
+    if (api == null || current == null) return;
+
+    setState(() => _savingRoadNetwork = true);
+    try {
+      if (_selectedRoadNodeId != null) {
+        final nodeId = _selectedRoadNodeId!;
+        final newNodes = current.nodes.where((n) => n.id != nodeId).toList();
+        final newEdges = current.edges.where((e) => e.startId != nodeId && e.endId != nodeId).toList();
+        final updated = current.copyWith(nodes: newNodes, edges: newEdges);
+        RoadNetworkController.instance.value = updated;
+        setState(() => _selectedRoadNodeId = null);
+        await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Deleted Node $nodeId')));
+        }
+      } else if (_selectedRoadEdgeId != null) {
+        final edgeId = _selectedRoadEdgeId!;
+        final newEdges = current.edges.where((e) => e.id != edgeId).toList();
+        final updated = current.copyWith(edges: newEdges);
+        RoadNetworkController.instance.value = updated;
+        setState(() => _selectedRoadEdgeId = null);
+        await RoadNetworkController.instance.saveRoadNetwork(api, updated, map: _activeMapName);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Deleted Road Edge #$edgeId')));
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _savingRoadNetwork = false);
+    }
+  }
+
+  Future<void> _clearRoadNetwork() async {
+    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
+    if (api == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Clear Road Network'),
+        content: Text('Are you sure you want to delete all road nodes and edges for map "${_activeMapName ?? 'current'}"?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogCtx).pop(false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('Clear All'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _savingRoadNetwork = true);
+    try {
+      await RoadNetworkController.instance.deleteRoadNetwork(api, map: _activeMapName);
+      if (mounted) {
+        setState(() {
+          _selectedRoadNodeId = null;
+          _selectedRoadEdgeId = null;
+          _linkingStartNodeId = null;
+          _addingRoadNodeMode = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Road Network cleared')));
+      }
+    } finally {
+      if (mounted) setState(() => _savingRoadNetwork = false);
+    }
+  }
+
+  void _exitRoadNetworkEditor() {
+    setState(() {
+      _roadNetworkEditorMode = false;
+      _selectedRoadNodeId = null;
+      _selectedRoadEdgeId = null;
+      _linkingStartNodeId = null;
+      _addingRoadNodeMode = false;
+    });
   }
 
   /// "Add Location": the same click-drag pose picker Localize's own
@@ -888,62 +1347,106 @@ class _MapViewScreenState extends State<MapViewScreen> {
     }
   }
 
-  Future<void> _autoRelocalize360() async {
+  Future<void> _globalRelocalize() async {
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
     if (api == null) return;
     setState(() => _localizing = true);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Starting autonomous 360° relocalization spin…'),
-        duration: Duration(seconds: 4),
+        content: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+            ),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Searching position: Dispersing AMCL & performing autonomous scan…',
+              ),
+            ),
+          ],
+        ),
+        duration: Duration(seconds: 50),
       ),
     );
     try {
-      final res = await api.recoverRelocalization();
+      final res = await api.reinitializeGlobalLocalization(
+        spin: true,
+        maxTries: 3,
+        timeoutSec: 50.0,
+      );
       if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       final converged = res['converged'] == true;
+      final elapsed = res['elapsed_sec'] ?? '';
+      final tries = res['tries'] ?? 1;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(converged
-              ? 'Relocalized successfully! AMCL particles converged.'
-              : '360° spin finished. Check robot pose on map.'),
-          backgroundColor: converged ? AppColors.success : null,
+              ? 'Position identified! Relocalized in ${elapsed}s ($tries scan cycle${tries == 1 ? "" : "s"}). AMCL converged.'
+              : 'Relocalization timed out after $tries scans. Please tap "Select on Map" or jog robot to an open area.'),
+          backgroundColor: converged ? AppColors.success : AppColors.warning,
+          duration: const Duration(seconds: 6),
         ),
       );
     } on SdkApiException catch (e) {
       if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Auto relocalization failed: ${e.message}')),
+        SnackBar(content: Text('Global relocalization failed: ${e.message}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Global relocalization failed: $e')),
       );
     } finally {
       if (mounted) setState(() => _localizing = false);
     }
   }
 
-  Future<void> _globalRelocalize() async {
-    final ip = context.read<ConnectionProvider>().robot?.ip;
-    final api = _apiFor(ip);
-    if (api == null) return;
-    setState(() => _localizing = true);
-    try {
-      await api.reinitializeGlobalLocalization();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'AMCL global relocalization triggered. Drive or rotate the robot in place to let particles converge.'),
-          duration: Duration(seconds: 4),
-        ),
+  void _onNudgeDraftPose(double dx, double dy) {
+    if (_draftPose == null) return;
+    setState(() {
+      _draftPose = (
+        x: _draftPose!.x + dx,
+        y: _draftPose!.y + dy,
+        theta: _draftPose!.theta,
       );
-    } on SdkApiException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Global relocalization failed: ${e.message}')),
-      );
-    } finally {
-      if (mounted) setState(() => _localizing = false);
+    });
+  }
+
+  void _onRotateDraftPose(double dTheta) {
+    if (_draftPose == null) return;
+    var newTheta = _draftPose!.theta + dTheta;
+    while (newTheta > pi) {
+      newTheta -= 2 * pi;
     }
+    while (newTheta < -pi) {
+      newTheta += 2 * pi;
+    }
+    setState(() {
+      _draftPose = (
+        x: _draftPose!.x,
+        y: _draftPose!.y,
+        theta: newTheta,
+      );
+    });
+  }
+
+  void _setDraftPoseOrientationPreset(double theta) {
+    if (_draftPose == null) return;
+    setState(() {
+      _draftPose = (
+        x: _draftPose!.x,
+        y: _draftPose!.y,
+        theta: theta,
+      );
+    });
   }
 
   Future<void> _confirmDraftPose() => _pickPurpose == _PickPurpose.addLocation
@@ -989,6 +1492,23 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
     if (draft == null || api == null) return;
+
+    if (_dockPose != null &&
+        GoalPoseValidator.isInsideDockLockZone(
+          draft.x,
+          draft.y,
+          dockX: _dockPose!.x,
+          dockY: _dockPose!.y,
+          dockTheta: _dockPose!.theta,
+        )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Cannot save location inside the Dock Zone'),
+          backgroundColor: AppColors.of(context).danger,
+        ),
+      );
+      return;
+    }
 
     final name = await showDialog<String>(
       context: context,
@@ -1093,6 +1613,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final connection = context.watch<ConnectionProvider>();
     final ros2 = connection.ros2;
     final telemetry = context.watch<RobotTelemetryProvider>();
@@ -1193,6 +1714,33 @@ class _MapViewScreenState extends State<MapViewScreen> {
             ],
           ],
         ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: AppSpacing.sm),
+            child: TextButton.icon(
+              icon: const Icon(Icons.brush_rounded, size: 18),
+              label: const Text('Edit Map'),
+              onPressed: () async {
+                final targetMap =
+                    _activeMapName ?? ActiveMapController.instance.activeMap;
+                if (targetMap == null || targetMap.isEmpty || targetMap == 'default') {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('No active map selected to edit')),
+                  );
+                  return;
+                }
+                await Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => MapEditorScreen(mapName: targetMap),
+                  ),
+                );
+                if (mounted) {
+                  OccupancyGridView.reloadActiveMap(targetMapName: targetMap);
+                }
+              },
+            ),
+          ),
+        ],
       ),
       body: ros2 == null
           ? const Center(child: Text('Not connected.'))
@@ -1216,9 +1764,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                 final visibleLayers =
                                     MapLayersController.instance.value;
                                 return Container(
-                                  color: AppColors.background,
+                                  color: colors.background,
                                   child: OccupancyGridView(
                                     ros2: ros2,
+                                    mapName: _activeMapName,
                                     interactive: true,
                                     showDock:
                                         visibleLayers.contains(MapLayer.dock),
@@ -1247,14 +1796,12 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                     onDraftPose: (x, y, theta) => setState(
                                         () => _draftPose =
                                             (x: x, y: y, theta: theta)),
-                                    onLocationTap:
-                                        visibleLayers.contains(MapLayer.locations)
-                                            ? _onLocationTapped
-                                            : null,
-                                    onDockTap:
-                                        visibleLayers.contains(MapLayer.dock)
-                                            ? _onDockTapped
-                                            : null,
+                                    onLocationTap: (visibleLayers.contains(MapLayer.locations) && !_roadNetworkEditorMode)
+                                        ? _onLocationTapped
+                                        : null,
+                                    onDockTap: (visibleLayers.contains(MapLayer.dock) && !_roadNetworkEditorMode)
+                                        ? _onDockTapped
+                                        : null,
                                     showLocalizationBadge: false,
                                     dockPoseOverride: _dockPose,
                                     standoffPoseOverride: _standoffPose,
@@ -1286,8 +1833,21 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                     mouseHoverWorld: _mouseHoverWorld,
                                     onMapHoverWorld: (w) =>
                                         setState(() => _mouseHoverWorld = w),
-                                    onMapClickWorld: _onLaneCanvasClick,
+                                    onMapClickWorld: _onMapCanvasClick,
                                     onFinishLane: _finishDrawingLane,
+                                    roadNetwork: visibleLayers.contains(MapLayer.roadNetwork)
+                                        ? RoadNetworkController.instance.value
+                                        : null,
+                                    showRoadNetwork:
+                                        visibleLayers.contains(MapLayer.roadNetwork),
+                                    roadNetworkEditorMode: _roadNetworkEditorMode,
+                                    isPlacingRoadNode: _roadNetworkEditorMode && _addingRoadNodeMode,
+                                    selectedRoadNodeId: _selectedRoadNodeId,
+                                    selectedRoadEdgeId: _selectedRoadEdgeId,
+                                    onRoadNodeTap: _onRoadNodeTap,
+                                    onRoadEdgeTap: _onRoadEdgeTap,
+                                    onRoadNodeMoved: _onRoadNodeMoved,
+                                    onRoadNodeMoveEnd: _onRoadNodeMoveEnd,
                                     onMapLoaded: _onMapLoaded,
                                     selectedFleetRobotId: fleet.selectedRobotId,
                                     onFleetRobotTap: (robot) async {
@@ -1351,6 +1911,13 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               },
                               onCenterRobot:
                                   telemetry.localized ? _centerOnRobot : null,
+                              onResetNorth: () {
+                                if (_activeGrid != null) {
+                                  _fitMapToViewport(_activeGrid!);
+                                } else {
+                                  _transformController.value = Matrix4.identity();
+                                }
+                              },
                             ),
                           ),
                           if (_drawingLaneMode)
@@ -1399,6 +1966,71 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                 },
                                 onDone: _exitZoneEditor,
                               ),
+                            )
+                          else if (_roadNetworkEditorMode && !_posePicking)
+                            Positioned(
+                              left: AppSpacing.md,
+                              right: AppSpacing.md,
+                              bottom: AppSpacing.md,
+                              child: _RoadNetworkEditorHud(
+                                selectedNodeId: _selectedRoadNodeId,
+                                selectedEdgeId: _selectedRoadEdgeId,
+                                linkingStartNodeId: _linkingStartNodeId,
+                                addingNodeMode: _addingRoadNodeMode,
+                                saving: _savingRoadNetwork,
+                                mapName: _activeMapName,
+                                onToggleAddNodeMode: () {
+                                  setState(() {
+                                    _addingRoadNodeMode = !_addingRoadNodeMode;
+                                    _linkingStartNodeId = null;
+                                  });
+                                },
+                                onStartConnect: () {
+                                  final rn = RoadNetworkController.instance.value;
+                                  if (rn == null || rn.nodes.isEmpty) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Please add junctions first before connecting roadways')),
+                                    );
+                                    return;
+                                  }
+                                  setState(() {
+                                    _linkingStartNodeId = _selectedRoadNodeId ?? rn.nodes.first.id;
+                                    _addingRoadNodeMode = false;
+                                  });
+                                },
+                                onCancelConnect: () {
+                                  setState(() => _linkingStartNodeId = null);
+                                },
+                                onDeleteSelected: (_selectedRoadNodeId != null || _selectedRoadEdgeId != null)
+                                    ? _deleteSelectedRoadElement
+                                    : null,
+                                onClearAll: _clearRoadNetwork,
+                                onDeselect: () {
+                                  setState(() {
+                                    _selectedRoadNodeId = null;
+                                    _selectedRoadEdgeId = null;
+                                    _linkingStartNodeId = null;
+                                    _addingRoadNodeMode = false;
+                                  });
+                                },
+                                onDone: _exitRoadNetworkEditor,
+                                onToggleEdgeDirection: _toggleEdgeDirection,
+                                onSetEdgeSpeedLimit: _setEdgeSpeedLimit,
+                                onRenameSelectedNode: _renameSelectedRoadNode,
+                              ),
+                            ),
+                          if (_posePicking && _draftPose != null)
+                            Positioned(
+                              bottom: 140,
+                              right: AppSpacing.md,
+                              child: MicroAdjustmentHud(
+                                title: _pickPurpose == _PickPurpose.addLocation
+                                    ? 'Fine-tune Location (📍)'
+                                    : 'Fine-tune Pose (🎯)',
+                                showRotation: true,
+                                onNudge: _onNudgeDraftPose,
+                                onRotate: _onRotateDraftPose,
+                              ),
                             ),
                           if (_posePicking)
                             Positioned(
@@ -1407,6 +2039,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               bottom: 0,
                               child: _PosePickingBar(
                                 hasDraft: _draftPose != null,
+                                draftPose: _draftPose,
                                 busy: _pickPurpose == _PickPurpose.addLocation
                                     ? _savingLocation
                                     : _localizing,
@@ -1417,6 +2050,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                                   _draftPose = null;
                                 }),
                                 onConfirm: _confirmDraftPose,
+                                onSetOrientationPreset: _setDraftPoseOrientationPreset,
+                                onRotate: _onRotateDraftPose,
                               ),
                             ),
                         ],
@@ -1438,12 +2073,26 @@ class _MapViewScreenState extends State<MapViewScreen> {
                       onDockTap: _onDockTapped,
                       localizing: _localizing,
                       zoneEditorMode: _zoneEditorMode,
+                      roadNetworkEditorMode: _roadNetworkEditorMode,
                       selectedZoneId: _selectedZoneId,
                       onToggleZoneEditor: () {
                         if (_zoneEditorMode) {
                           _exitZoneEditor();
                         } else {
-                          setState(() => _zoneEditorMode = true);
+                          setState(() {
+                            _zoneEditorMode = true;
+                            _roadNetworkEditorMode = false;
+                          });
+                        }
+                      },
+                      onToggleRoadNetworkEditor: () {
+                        if (_roadNetworkEditorMode) {
+                          _exitRoadNetworkEditor();
+                        } else {
+                          setState(() {
+                            _roadNetworkEditorMode = true;
+                            _zoneEditorMode = false;
+                          });
                         }
                       },
                       onAddZone: _showAddZoneDialog,
@@ -1451,6 +2100,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         _selectedZoneId = z.id;
                         _activeZoneVertexIndex = null;
                         _zoneEditorMode = true;
+                        _roadNetworkEditorMode = false;
                       }),
                       onZoneDelete: _deleteZone,
                       onSyncFleetTraffic: () => _syncTrafficLanesToFleet(showNotification: true),
@@ -1472,9 +2122,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
                           }
                           final visibleLayers = MapLayersController.instance.value;
                           return Container(
-                            color: AppColors.background,
+                            color: colors.background,
                             child: OccupancyGridView(
                               ros2: ros2,
+                              mapName: _activeMapName,
                               interactive: true,
                               showDock: visibleLayers.contains(MapLayer.dock),
                               showPath: visibleLayers.contains(MapLayer.path),
@@ -1496,11 +2147,10 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               draftPoseOverride: _draftPose,
                               onDraftPose: (x, y, theta) => setState(
                                   () => _draftPose = (x: x, y: y, theta: theta)),
-                              onLocationTap:
-                                  visibleLayers.contains(MapLayer.locations)
-                                      ? _onLocationTapped
-                                      : null,
-                              onDockTap: visibleLayers.contains(MapLayer.dock)
+                              onLocationTap: (visibleLayers.contains(MapLayer.locations) && !_roadNetworkEditorMode)
+                                  ? _onLocationTapped
+                                  : null,
+                              onDockTap: (visibleLayers.contains(MapLayer.dock) && !_roadNetworkEditorMode)
                                   ? _onDockTapped
                                   : null,
                               showLocalizationBadge: false,
@@ -1532,8 +2182,21 @@ class _MapViewScreenState extends State<MapViewScreen> {
                               mouseHoverWorld: _mouseHoverWorld,
                               onMapHoverWorld: (w) =>
                                   setState(() => _mouseHoverWorld = w),
-                              onMapClickWorld: _onLaneCanvasClick,
+                              onMapClickWorld: _onMapCanvasClick,
                               onFinishLane: _finishDrawingLane,
+                              roadNetwork: visibleLayers.contains(MapLayer.roadNetwork)
+                                  ? RoadNetworkController.instance.value
+                                  : null,
+                              showRoadNetwork:
+                                  visibleLayers.contains(MapLayer.roadNetwork),
+                              roadNetworkEditorMode: _roadNetworkEditorMode,
+                              isPlacingRoadNode: _roadNetworkEditorMode && _addingRoadNodeMode,
+                              selectedRoadNodeId: _selectedRoadNodeId,
+                              selectedRoadEdgeId: _selectedRoadEdgeId,
+                              onRoadNodeTap: _onRoadNodeTap,
+                              onRoadEdgeTap: _onRoadEdgeTap,
+                              onRoadNodeMoved: _onRoadNodeMoved,
+                              onRoadNodeMoveEnd: _onRoadNodeMoveEnd,
                               onMapLoaded: _onMapLoaded,
                               selectedFleetRobotId: fleet.selectedRobotId,
                               onFleetRobotTap: (robot) async {
@@ -1560,7 +2223,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                     if (!_posePicking && !telemetry.localized && api != null)
                       Positioned(
                         left: AppSpacing.md,
-                        right: 76,
+                        right: 80,
                         top: AppSpacing.md,
                         child: NotLocalizedBanner(
                           api: api,
@@ -1577,37 +2240,58 @@ class _MapViewScreenState extends State<MapViewScreen> {
                       ),
                     if (!_posePicking)
                       Positioned(
-                        right: AppSpacing.md,
-                        top: AppSpacing.md,
-                        child: _ControlCluster(
-                          layersActive:
-                              MapLayersController.instance.value.isNotEmpty,
-                          zoneEditorActive: _zoneEditorMode,
-                          onLayers: _openLayersPanel,
-                          onToggleZoneEditor: () {
-                            if (_zoneEditorMode) {
-                              _exitZoneEditor();
-                            } else {
-                              setState(() => _zoneEditorMode = true);
-                            }
-                          },
-                          onZoomIn: () => _zoomBy(1.25),
-                          onZoomOut: () => _zoomBy(0.8),
-                          onFitMap: () {
-                            if (_activeGrid != null) {
-                              _fitMapToViewport(_activeGrid!);
-                            } else if (_fittedMatrix != null) {
-                              _transformController.value =
-                                  _fittedMatrix!.clone();
-                            } else {
-                              _transformController.value = Matrix4.identity();
-                            }
-                          },
-                          onCenterRobot:
-                              telemetry.localized ? _centerOnRobot : null,
-                          onLocalize: _localizing ? null : _openLocalizeOptions,
-                          localizing: _localizing,
-                          onAddLocation: _startAddLocationPicking,
+                        right: AppSpacing.sm,
+                        top: AppSpacing.sm,
+                        bottom: AppSpacing.sm,
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: SingleChildScrollView(
+                            child: _ControlCluster(
+                              layersActive:
+                                  MapLayersController.instance.value.isNotEmpty,
+                              zoneEditorActive: _zoneEditorMode,
+                              roadNetworkEditorActive: _roadNetworkEditorMode,
+                              onLayers: _openLayersPanel,
+                              onToggleZoneEditor: () {
+                                if (_zoneEditorMode) {
+                                  _exitZoneEditor();
+                                } else {
+                                  setState(() {
+                                    _zoneEditorMode = true;
+                                    _roadNetworkEditorMode = false;
+                                  });
+                                }
+                              },
+                              onToggleRoadNetworkEditor: () {
+                                if (_roadNetworkEditorMode) {
+                                  _exitRoadNetworkEditor();
+                                } else {
+                                  setState(() {
+                                    _roadNetworkEditorMode = true;
+                                    _zoneEditorMode = false;
+                                  });
+                                }
+                              },
+                              onZoomIn: () => _zoomBy(1.25),
+                              onZoomOut: () => _zoomBy(0.8),
+                              onFitMap: () {
+                                if (_activeGrid != null) {
+                                  _fitMapToViewport(_activeGrid!);
+                                } else if (_fittedMatrix != null) {
+                                  _transformController.value =
+                                      _fittedMatrix!.clone();
+                                } else {
+                                  _transformController.value = Matrix4.identity();
+                                }
+                              },
+                              onCenterRobot:
+                                  telemetry.localized ? _centerOnRobot : null,
+                              onLocalize: _localizing ? null : _openLocalizeOptions,
+                              localizing: _localizing,
+                              onAddLocation: _startAddLocationPicking,
+                              onShowLocations: _openSavedLocationsSheet,
+                            ),
+                          ),
                         ),
                       ),
                     if (_drawingLaneMode)
@@ -1656,6 +2340,71 @@ class _MapViewScreenState extends State<MapViewScreen> {
                           },
                           onDone: _exitZoneEditor,
                         ),
+                      )
+                    else if (_roadNetworkEditorMode && !_posePicking)
+                      Positioned(
+                        left: AppSpacing.sm,
+                        right: AppSpacing.sm,
+                        bottom: AppSpacing.sm,
+                        child: _RoadNetworkEditorHud(
+                          selectedNodeId: _selectedRoadNodeId,
+                          selectedEdgeId: _selectedRoadEdgeId,
+                          linkingStartNodeId: _linkingStartNodeId,
+                          addingNodeMode: _addingRoadNodeMode,
+                          saving: _savingRoadNetwork,
+                          mapName: _activeMapName,
+                          onToggleAddNodeMode: () {
+                            setState(() {
+                              _addingRoadNodeMode = !_addingRoadNodeMode;
+                              _linkingStartNodeId = null;
+                            });
+                          },
+                          onStartConnect: () {
+                            final rn = RoadNetworkController.instance.value;
+                            if (rn == null || rn.nodes.isEmpty) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('Please add junctions first before connecting roadways')),
+                              );
+                              return;
+                            }
+                            setState(() {
+                              _linkingStartNodeId = _selectedRoadNodeId ?? rn.nodes.first.id;
+                              _addingRoadNodeMode = false;
+                            });
+                          },
+                          onCancelConnect: () {
+                            setState(() => _linkingStartNodeId = null);
+                          },
+                          onDeleteSelected: (_selectedRoadNodeId != null || _selectedRoadEdgeId != null)
+                              ? _deleteSelectedRoadElement
+                              : null,
+                          onClearAll: _clearRoadNetwork,
+                          onDeselect: () {
+                            setState(() {
+                              _selectedRoadNodeId = null;
+                              _selectedRoadEdgeId = null;
+                              _linkingStartNodeId = null;
+                              _addingRoadNodeMode = false;
+                            });
+                          },
+                          onDone: _exitRoadNetworkEditor,
+                          onToggleEdgeDirection: _toggleEdgeDirection,
+                          onSetEdgeSpeedLimit: _setEdgeSpeedLimit,
+                          onRenameSelectedNode: _renameSelectedRoadNode,
+                        ),
+                      ),
+                    if (_posePicking && _draftPose != null)
+                      Positioned(
+                        bottom: 140,
+                        right: AppSpacing.md,
+                        child: MicroAdjustmentHud(
+                          title: _pickPurpose == _PickPurpose.addLocation
+                              ? 'Fine-tune Location (📍)'
+                              : 'Fine-tune Pose (🎯)',
+                          showRotation: true,
+                          onNudge: _onNudgeDraftPose,
+                          onRotate: _onRotateDraftPose,
+                        ),
                       ),
                     if (_posePicking)
                       Positioned(
@@ -1664,6 +2413,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         bottom: 0,
                         child: _PosePickingBar(
                           hasDraft: _draftPose != null,
+                          draftPose: _draftPose,
                           busy: _pickPurpose == _PickPurpose.addLocation
                               ? _savingLocation
                               : _localizing,
@@ -1673,6 +2423,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                             _draftPose = null;
                           }),
                           onConfirm: _confirmDraftPose,
+                          onSetOrientationPreset: _setDraftPoseOrientationPreset,
+                          onRotate: _onRotateDraftPose,
                         ),
                       ),
                   ],
@@ -1685,8 +2437,10 @@ class _ControlCluster extends StatelessWidget {
   const _ControlCluster({
     required this.layersActive,
     required this.zoneEditorActive,
+    required this.roadNetworkEditorActive,
     required this.onLayers,
     required this.onToggleZoneEditor,
+    required this.onToggleRoadNetworkEditor,
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onFitMap,
@@ -1694,12 +2448,15 @@ class _ControlCluster extends StatelessWidget {
     required this.onLocalize,
     required this.localizing,
     this.onAddLocation,
+    this.onShowLocations,
   });
 
   final bool layersActive;
   final bool zoneEditorActive;
+  final bool roadNetworkEditorActive;
   final VoidCallback onLayers;
   final VoidCallback onToggleZoneEditor;
+  final VoidCallback onToggleRoadNetworkEditor;
   final VoidCallback onZoomIn;
   final VoidCallback onZoomOut;
   final VoidCallback onFitMap;
@@ -1707,62 +2464,117 @@ class _ControlCluster extends StatelessWidget {
   final VoidCallback? onLocalize;
   final bool localizing;
   final VoidCallback? onAddLocation;
+  final VoidCallback? onShowLocations;
 
   @override
   Widget build(BuildContext context) {
     return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        _ClusterCard(children: [
-          _ControlButton(
-            icon: layersActive
-                ? Icons.layers_rounded
-                : Icons.layers_clear_rounded,
-            tooltip: 'Layers',
-            onTap: onLayers,
-            color: layersActive ? AppColors.primary : null,
-          ),
-          const Divider(height: 1),
-          _ControlButton(
-            icon: Icons.polyline_rounded,
-            tooltip: 'Map Zones Editor',
-            onTap: onToggleZoneEditor,
-            color: zoneEditorActive ? AppColors.accent : null,
-          ),
-        ]),
-        const SizedBox(height: AppSpacing.sm),
-        _ClusterCard(children: [
-          _ControlButton(
-              icon: Icons.add_rounded, tooltip: 'Zoom in', onTap: onZoomIn),
-          const Divider(height: 1),
-          _ControlButton(
-              icon: Icons.remove_rounded,
-              tooltip: 'Zoom out',
-              onTap: onZoomOut),
-          const Divider(height: 1),
-          _ControlButton(
-              icon: Icons.crop_free_rounded,
-              tooltip: 'Fit map in view',
-              onTap: onFitMap),
-          if (onCenterRobot != null) ...[
+        // 1. Map Tools & Layers (Layers, Keep-out Zones, Road Network)
+        _ClusterCard(
+          children: [
+            _ControlButton(
+              icon: layersActive
+                  ? Icons.layers_rounded
+                  : Icons.layers_outlined,
+              label: 'Layers',
+              tooltip: 'Map Layers (LiDAR, Costmaps, Zones)',
+              onTap: onLayers,
+              active: layersActive,
+              activeColor: const Color(0xFF0284C7),
+            ),
             const Divider(height: 1),
             _ControlButton(
-              icon: Icons.my_location_rounded,
-              tooltip: 'Center on robot',
-              onTap: onCenterRobot,
-              color: AppColors.primary,
+              icon: Icons.fence_rounded,
+              label: 'Zones',
+              tooltip: 'Map Zones Editor (Keep-out, Speed, Lanes)',
+              onTap: onToggleZoneEditor,
+              active: zoneEditorActive,
+              activeColor: AppColors.accent,
+            ),
+            const Divider(height: 1),
+            _ControlButton(
+              icon: Icons.alt_route_rounded,
+              label: 'Roads',
+              tooltip: 'Roadway Network Editor (Lanes, Junctions)',
+              onTap: onToggleRoadNetworkEditor,
+              active: roadNetworkEditorActive,
+              activeColor: AppColors.stateExecuting,
             ),
           ],
-        ]),
-        const SizedBox(height: AppSpacing.sm),
-        _ClusterCard(children: [
-          _ControlButton(
-            icon: Icons.gps_fixed_rounded,
-            tooltip: 'Robot Localization (Pose / AMCL)',
-            onTap: onLocalize,
-            busy: localizing,
-            color: AppColors.success,
-          ),
-        ]),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+
+        // 2. View & Camera Controls (Zoom In, Zoom Out, Fit Map, Follow Robot)
+        _ClusterCard(
+          children: [
+            _ControlButton(
+              icon: Icons.zoom_in_rounded,
+              label: 'Zoom +',
+              tooltip: 'Zoom in',
+              onTap: onZoomIn,
+            ),
+            const Divider(height: 1),
+            _ControlButton(
+              icon: Icons.zoom_out_rounded,
+              label: 'Zoom -',
+              tooltip: 'Zoom out',
+              onTap: onZoomOut,
+            ),
+            const Divider(height: 1),
+            _ControlButton(
+              icon: Icons.fit_screen_rounded,
+              label: 'Fit Map',
+              tooltip: 'Fit entire map in view',
+              onTap: onFitMap,
+            ),
+            if (onCenterRobot != null) ...[
+              const Divider(height: 1),
+              _ControlButton(
+                icon: Icons.smart_toy_rounded,
+                label: 'Robot',
+                tooltip: 'Center view on robot position',
+                onTap: onCenterRobot,
+                color: AppColors.primary,
+                active: true,
+                activeColor: AppColors.primary,
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+
+        // 3. Positioning & Waypoints (Localize, Add Location Pin, Saved Locations List)
+        _ClusterCard(
+          children: [
+            _ControlButton(
+              icon: Icons.radar_rounded,
+              label: 'Localize',
+              tooltip: 'Set Initial Pose / Relocalize Robot',
+              onTap: onLocalize,
+              busy: localizing,
+              color: const Color(0xFF8B5CF6),
+            ),
+            const Divider(height: 1),
+            _ControlButton(
+              icon: Icons.add_location_alt_rounded,
+              label: '+ Pin',
+              tooltip: 'Save new location pin on map',
+              onTap: onAddLocation,
+              color: const Color(0xFF10B981),
+            ),
+            const Divider(height: 1),
+            _ControlButton(
+              icon: Icons.bookmarks_rounded,
+              label: 'Pins',
+              tooltip: 'View saved locations & waypoints',
+              onTap: onShowLocations,
+              color: const Color(0xFF6366F1),
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -1775,9 +2587,21 @@ class _ClusterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
+    final colors = AppColors.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.border.withValues(alpha: 0.8)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.10),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
       clipBehavior: Clip.antiAlias,
-      margin: EdgeInsets.zero,
       child: Column(mainAxisSize: MainAxisSize.min, children: children),
     );
   }
@@ -1786,34 +2610,74 @@ class _ClusterCard extends StatelessWidget {
 class _ControlButton extends StatelessWidget {
   const _ControlButton({
     required this.icon,
+    required this.label,
     required this.tooltip,
     required this.onTap,
     this.busy = false,
     this.color,
+    this.active = false,
+    this.activeColor,
   });
 
   final IconData icon;
+  final String label;
   final String tooltip;
   final VoidCallback? onTap;
   final bool busy;
   final Color? color;
+  final bool active;
+  final Color? activeColor;
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final effectiveColor = active
+        ? (activeColor ?? colors.primary)
+        : (color ?? colors.textSecondary);
+    final effectiveBg = active
+        ? (activeColor ?? colors.primary).withValues(alpha: 0.14)
+        : Colors.transparent;
+
     return Tooltip(
       message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: busy
-              ? const Center(
-                  child: SizedBox(
-                      height: 18,
-                      width: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2)))
-              : Icon(icon, color: color ?? AppColors.textSecondary),
+      child: Material(
+        color: effectiveBg,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            width: 54,
+            padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (busy)
+                  SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation(effectiveColor),
+                    ),
+                  )
+                else
+                  Icon(icon, size: 19, color: effectiveColor),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: active ? FontWeight.bold : FontWeight.w600,
+                    color: effectiveColor,
+                    letterSpacing: -0.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1823,13 +2687,17 @@ class _ControlButton extends StatelessWidget {
 class _PosePickingBar extends StatelessWidget {
   const _PosePickingBar({
     required this.hasDraft,
+    this.draftPose,
     required this.busy,
     required this.forLocation,
     required this.onCancel,
     required this.onConfirm,
+    this.onSetOrientationPreset,
+    this.onRotate,
   });
 
   final bool hasDraft;
+  final ({double x, double y, double theta})? draftPose;
   final bool busy;
 
   /// True while picking a pose for "Add Location" (name-and-save on
@@ -1838,30 +2706,122 @@ class _PosePickingBar extends StatelessWidget {
   final bool forLocation;
   final VoidCallback onCancel;
   final VoidCallback onConfirm;
+  final ValueChanged<double>? onSetOrientationPreset;
+  final ValueChanged<double>? onRotate;
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(top: BorderSide(color: AppColors.border)),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.border)),
       ),
       child: SafeArea(
         top: false,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              hasDraft
-                  ? 'Drag the handle to set the heading, then confirm.'
-                  : forLocation
+            if (hasDraft && draftPose != null) ...[
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceSunken,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: colors.border),
+                    ),
+                    child: Text(
+                      'X: ${draftPose!.x.toStringAsFixed(3)} m  |  Y: ${draftPose!.y.toStringAsFixed(3)} m',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: colors.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: colors.primary.withValues(alpha: 0.3)),
+                    ),
+                    child: Text(
+                      'Heading: ${(draftPose!.theta * 180 / pi).toStringAsFixed(1)}°',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: colors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (onSetOrientationPreset != null)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    Text(
+                      'Heading Presets:',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('0° East (+X)', style: TextStyle(fontSize: 11)),
+                      onPressed: () => onSetOrientationPreset!(0.0),
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('90° North (+Y)', style: TextStyle(fontSize: 11)),
+                      onPressed: () => onSetOrientationPreset!(pi / 2),
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('180° West (-X)', style: TextStyle(fontSize: 11)),
+                      onPressed: () => onSetOrientationPreset!(pi),
+                    ),
+                    ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      label: const Text('-90° South (-Y)', style: TextStyle(fontSize: 11)),
+                      onPressed: () => onSetOrientationPreset!(-pi / 2),
+                    ),
+                    if (onRotate != null)
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.flip_camera_android_rounded, size: 14),
+                        label: const Text('Flip 180°', style: TextStyle(fontSize: 11)),
+                        onPressed: () => onRotate!(pi),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 4),
+            ] else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  forLocation
                       ? "Tap the map to set the location's position."
                       : "Tap the map to set the robot's position.",
-              textAlign: TextAlign.center,
-              style: const TextStyle(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: AppSpacing.sm),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.textSecondary, fontSize: 13),
+                ),
+              ),
+            const SizedBox(height: AppSpacing.xs),
             Row(
               children: [
                 Expanded(
@@ -1899,12 +2859,14 @@ class _DesktopZoomHud extends StatelessWidget {
     required this.onZoomOut,
     required this.onFitMap,
     this.onCenterRobot,
+    this.onResetNorth,
   });
 
   final VoidCallback onZoomIn;
   final VoidCallback onZoomOut;
   final VoidCallback onFitMap;
   final VoidCallback? onCenterRobot;
+  final VoidCallback? onResetNorth;
 
   @override
   Widget build(BuildContext context) {
@@ -1931,14 +2893,23 @@ class _DesktopZoomHud extends StatelessWidget {
           const Divider(height: 1),
           IconButton(
             tooltip: 'Fit map in view',
-            icon: const Icon(Icons.crop_free_rounded, size: 18),
+            icon: const Icon(Icons.fit_screen_rounded, size: 18),
             onPressed: onFitMap,
           ),
+          if (onResetNorth != null) ...[
+            const Divider(height: 1),
+            IconButton(
+              tooltip: 'Realign North (Reset Heading)',
+              icon: const Icon(Icons.explore_rounded,
+                  size: 18, color: AppColors.accent),
+              onPressed: onResetNorth,
+            ),
+          ],
           if (onCenterRobot != null) ...[
             const Divider(height: 1),
             IconButton(
               tooltip: 'Center on robot',
-              icon: const Icon(Icons.my_location_rounded,
+              icon: const Icon(Icons.smart_toy_rounded,
                   size: 18, color: AppColors.primary),
               onPressed: onCenterRobot,
             ),
@@ -1960,8 +2931,10 @@ class _DesktopStudioSidebar extends StatelessWidget {
     required this.onDockTap,
     required this.localizing,
     required this.zoneEditorMode,
+    required this.roadNetworkEditorMode,
     this.selectedZoneId,
     required this.onToggleZoneEditor,
+    required this.onToggleRoadNetworkEditor,
     required this.onAddZone,
     required this.onZoneTap,
     this.onZoneDelete,
@@ -1977,8 +2950,10 @@ class _DesktopStudioSidebar extends StatelessWidget {
   final VoidCallback onDockTap;
   final bool localizing;
   final bool zoneEditorMode;
+  final bool roadNetworkEditorMode;
   final String? selectedZoneId;
   final VoidCallback onToggleZoneEditor;
+  final VoidCallback onToggleRoadNetworkEditor;
   final VoidCallback onAddZone;
   final void Function(MapZone zone) onZoneTap;
   final void Function(String id)? onZoneDelete;
@@ -1986,12 +2961,13 @@ class _DesktopStudioSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Material(
-      color: AppColors.surface,
+      color: colors.surface,
       child: Container(
         width: 320,
-        decoration: const BoxDecoration(
-          border: Border(left: BorderSide(color: AppColors.border)),
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: colors.border)),
         ),
         child: ListView(
         padding: const EdgeInsets.all(AppSpacing.md),
@@ -2035,6 +3011,7 @@ class _DesktopStudioSidebar extends StatelessWidget {
                 children: [
                   layerTile(MapLayer.dock, Icons.ev_station_rounded, 'Docking Station'),
                   layerTile(MapLayer.zones, Icons.polyline_rounded, 'Map Zones'),
+                  layerTile(MapLayer.roadNetwork, Icons.alt_route_rounded, 'Road Network'),
                   layerTile(MapLayer.path, Icons.route_rounded, 'Planned Path'),
                   layerTile(MapLayer.globalCostmap, Icons.grid_on_rounded, 'Global Costmap'),
                   layerTile(MapLayer.localCostmap, Icons.grid_4x4_rounded, 'Local Costmap'),
@@ -2062,16 +3039,24 @@ class _DesktopStudioSidebar extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
 
-          // Group 1: Open-RMF Traffic & Layout Studio
+          // Group 1: Waypoints & Saved Location Pin
+          FilledButton.icon(
+            onPressed: onAddLocation,
+            icon: const Icon(Icons.add_location_alt_rounded, size: 16),
+            label: const Text('Save Location'),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+
+          // Group 2: Map Zones (Speed limits, keep-out, work zones)
           Container(
             padding: const EdgeInsets.all(AppSpacing.sm),
             decoration: BoxDecoration(
-              color: AppColors.surfaceSunken,
+              color: colors.surfaceSunken,
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: zoneEditorMode
-                    ? AppColors.primary.withValues(alpha: 0.5)
-                    : AppColors.border,
+                    ? colors.primary.withValues(alpha: 0.5)
+                    : colors.border,
               ),
             ),
             child: Column(
@@ -2079,8 +3064,8 @@ class _DesktopStudioSidebar extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.alt_route_rounded,
-                        size: 14, color: AppColors.primary),
+                    Icon(Icons.polyline_rounded,
+                        size: 14, color: colors.primary),
                     const SizedBox(width: 6),
                     const Text('Traffic & Zones',
                         style: TextStyle(
@@ -2091,14 +3076,14 @@ class _DesktopStudioSidebar extends StatelessWidget {
                         padding: const EdgeInsets.symmetric(
                             horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: 0.15),
+                          color: colors.primary.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text('EDITING',
+                        child: Text('EDITING',
                             style: TextStyle(
                                 fontSize: 9,
                                 fontWeight: FontWeight.bold,
-                                color: AppColors.primary)),
+                                color: colors.primary)),
                       ),
                   ],
                 ),
@@ -2134,13 +3119,68 @@ class _DesktopStudioSidebar extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
 
-          // Group 2: Robot Localization & Positioning
+          // Group 2.5: Road Network (Topological Roadway Graph)
           Container(
             padding: const EdgeInsets.all(AppSpacing.sm),
             decoration: BoxDecoration(
-              color: AppColors.surfaceSunken,
+              color: colors.surfaceSunken,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(
+                color: roadNetworkEditorMode
+                    ? colors.primary.withValues(alpha: 0.5)
+                    : colors.border,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.alt_route_rounded,
+                        size: 14, color: colors.primary),
+                    const SizedBox(width: 6),
+                    const Text('Road Network',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.bold)),
+                    const Spacer(),
+                    if (roadNetworkEditorMode)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: colors.primary.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text('EDITING',
+                            style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: colors.primary)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                FilledButton.tonalIcon(
+                  onPressed: onToggleRoadNetworkEditor,
+                  icon: Icon(
+                      roadNetworkEditorMode
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.edit_road_rounded,
+                      size: 14),
+                  label: Text(roadNetworkEditorMode ? 'Done' : 'Edit Road Network'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+
+          // Group 3: Robot Localization (AMCL & Pose)
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: colors.surfaceSunken,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2180,8 +3220,13 @@ class _DesktopStudioSidebar extends StatelessWidget {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: localizing ? null : onGlobalRelocalize,
-                        icon: const Icon(Icons.blur_on_rounded, size: 14),
-                        label: const Text('Global Search'),
+                        icon: localizing
+                            ? const SizedBox(
+                                width: 12,
+                                height: 12,
+                                child: CircularProgressIndicator(strokeWidth: 1.5))
+                            : const Icon(Icons.radar_rounded, size: 14),
+                        label: Text(localizing ? 'Scanning…' : 'Global Search'),
                       ),
                     ),
                   ],
@@ -2203,11 +3248,106 @@ class _DesktopStudioSidebar extends StatelessWidget {
           ),
           const Divider(height: AppSpacing.lg),
 
+          // Section 3: Saved Locations on this Map
+          Row(
+            children: [
+              const Icon(Icons.place_rounded,
+                  size: 18, color: AppColors.primary),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                'Saved Locations',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              const Spacer(),
+              ValueListenableBuilder<List<Map<String, dynamic>>?>(
+                valueListenable: LocationsController.instance,
+                builder: (context, locs, _) => Text(
+                  '${locs?.length ?? 0}',
+                  style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          ValueListenableBuilder<List<Map<String, dynamic>>?>(
+            valueListenable: LocationsController.instance,
+            builder: (context, locations, _) {
+              if (locations == null || locations.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: Center(
+                    child: Text(
+                      'No saved locations.\nClick "Save Location" above.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 12, color: AppColors.textSecondary),
+                    ),
+                  ),
+                );
+              }
+              return Column(
+                children: locations.map((loc) {
+                  final name = loc['name'] as String? ?? '';
+                  final x = (loc['x'] as num?)?.toDouble() ?? 0.0;
+                  final y = (loc['y'] as num?)?.toDouble() ?? 0.0;
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+                    elevation: 0,
+                    color: colors.surfaceSunken,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: BorderSide(color: colors.border),
+                    ),
+                    child: ListTile(
+                      dense: true,
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                      leading: Icon(Icons.pin_drop_rounded,
+                          size: 18, color: colors.primary),
+                      title: Text(name,
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        '(${x.toStringAsFixed(1)}, ${y.toStringAsFixed(1)})',
+                        style: TextStyle(
+                            fontSize: 10, color: colors.textSecondary),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 16, color: AppColors.danger),
+                            tooltip: 'Delete location',
+                            onPressed: () => onLocationDelete?.call(loc),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.navigation_rounded,
+                                size: 16, color: AppColors.accent),
+                            tooltip: 'Navigate here',
+                            onPressed: () => onLocationTap(loc),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+          const Divider(height: AppSpacing.lg),
+
           // Section 4: Map Zones
           Row(
             children: [
-              const Icon(Icons.polyline_rounded,
-                  size: 18, color: AppColors.primary),
+              Icon(Icons.polyline_rounded,
+                  size: 18, color: colors.primary),
               const SizedBox(width: AppSpacing.sm),
               Text(
                 'Map Zones',
@@ -2221,10 +3361,10 @@ class _DesktopStudioSidebar extends StatelessWidget {
                 valueListenable: ZonesController.instance,
                 builder: (context, zones, _) => Text(
                   '${zones.length}',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: AppColors.textSecondary),
+                      color: colors.textSecondary),
                 ),
               ),
             ],
@@ -2234,14 +3374,14 @@ class _DesktopStudioSidebar extends StatelessWidget {
             valueListenable: ZonesController.instance,
             builder: (context, zones, _) {
               if (zones.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
                   child: Center(
                     child: Text(
                       'No zones on this map.\nClick "Add Map Zone" above.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                          fontSize: 12, color: AppColors.textSecondary),
+                          fontSize: 12, color: colors.textSecondary),
                     ),
                   ),
                 );
@@ -2254,11 +3394,11 @@ class _DesktopStudioSidebar extends StatelessWidget {
                     elevation: 0,
                     color: isSelected
                         ? z.color.withValues(alpha: 0.15)
-                        : AppColors.surfaceSunken,
+                        : colors.surfaceSunken,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
                       side: BorderSide(
-                          color: isSelected ? z.color : AppColors.border),
+                          color: isSelected ? z.color : colors.border),
                     ),
                     child: ListTile(
                       dense: true,
@@ -2322,6 +3462,7 @@ class _DrawLaneHud extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final isDesktop = Breakpoints.of(context) == DeviceClass.desktop;
 
     return Card(
@@ -2374,7 +3515,7 @@ class _DrawLaneHud extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceSunken,
+                    color: colors.surfaceSunken,
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
@@ -2383,8 +3524,8 @@ class _DrawLaneHud extends StatelessWidget {
                         : pointsCount == 1
                             ? '1 node placed · click to add turn'
                             : '$pointsCount nodes placed',
-                    style: const TextStyle(
-                        fontSize: 11, color: AppColors.textSecondary),
+                    style: TextStyle(
+                        fontSize: 11, color: colors.textSecondary),
                   ),
                 ),
                 const Spacer(),
@@ -2504,15 +3645,16 @@ class _ZoneEditorHud extends StatelessWidget {
       ),
       child: Container(
         padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+            horizontal: AppSpacing.sm, vertical: AppSpacing.sm),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
                 Container(
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
                   decoration: BoxDecoration(
                     color: AppColors.primary.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(6),
@@ -2520,114 +3662,31 @@ class _ZoneEditorHud extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.polyline_rounded,
+                      const Icon(Icons.fence_rounded,
                           size: 14, color: AppColors.primary),
                       const SizedBox(width: 4),
                       Text(
-                        'Zone Editor${mapName != null ? " · $mapName" : ""}',
+                        isDesktop
+                            ? 'Zone Editor${mapName != null ? " · $mapName" : ""}'
+                            : 'ZONES',
                         style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: FontWeight.bold,
                             color: AppColors.primary),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                if (zone != null) ...[
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: zone.color.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                          color: zone.color.withValues(alpha: 0.4)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(zone.icon, size: 13, color: zone.color),
-                        const SizedBox(width: 4),
-                        Text(
-                          zone.name,
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: zone.color),
-                        ),
-                        if (zone.speedLimitMps != null) ...[
-                          const SizedBox(width: 6),
-                          Text(
-                            '${zone.speedLimitMps} m/s',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: zone.color),
-                          ),
-                        ],
-                      ],
+                if (isDesktop && zone != null) ...[
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: _buildZoneDetails(zone, activeVertexIndex),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Text(
-                    zone.isCorridorLane
-                        ? '${zone.laneCenterline.length} turns'
-                        : '${zone.points.length} nodes',
-                    style: const TextStyle(
-                        fontSize: 11, color: AppColors.textSecondary),
-                  ),
-                  if (activeVertexIndex != null)
-                    Text(
-                      zone.isCorridorLane
-                          ? ' (turn #${activeVertexIndex! + 1} active)'
-                          : ' (node #${activeVertexIndex! + 1} active)',
-                      style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.accent),
-                    ),
-                  if (zone.isCorridorLane) ...[
-                    const SizedBox(width: AppSpacing.sm),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Width: ',
-                            style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textSecondary)),
-                        IconButton(
-                          icon: const Icon(Icons.remove_circle_outline_rounded,
-                              size: 16),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Decrease corridor width (-0.1m)',
-                          onPressed: onUpdateLaneWidth != null && zone.laneWidth > 0.4
-                              ? () => onUpdateLaneWidth!(
-                                  (zone.laneWidth - 0.1).clamp(0.3, 5.0))
-                              : null,
-                        ),
-                        Text(
-                          '${zone.laneWidth.toStringAsFixed(1)}m',
-                          style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF3B82F6)),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.add_circle_outline_rounded,
-                              size: 16),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: 'Increase corridor width (+0.1m)',
-                          onPressed: onUpdateLaneWidth != null && zone.laneWidth < 5.0
-                              ? () => onUpdateLaneWidth!(
-                                  (zone.laneWidth + 0.1).clamp(0.3, 5.0))
-                              : null,
-                        ),
-                      ],
-                    ),
-                  ],
-                ] else ...[
+                ] else if (isDesktop && zone == null) ...[
+                  const SizedBox(width: AppSpacing.sm),
                   const Expanded(
                     child: Text(
                       'Tap a zone to edit, drag nodes to reshape, or tap "+" to add nodes.',
@@ -2636,79 +3695,205 @@ class _ZoneEditorHud extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
+                ] else ...[
+                  const Spacer(),
                 ],
-                const Spacer(),
-                // Single Done button — saves the active zone (if any) then
-                // exits editor mode. Shows a spinner while saving.
+                // Done button
                 FilledButton.icon(
                   onPressed: saving ? null : onDone,
                   icon: saving
                       ? const SizedBox(
-                          width: 14,
-                          height: 14,
+                          width: 13,
+                          height: 13,
                           child: CircularProgressIndicator(
                               strokeWidth: 2,
                               color: AppColors.textOnPrimary),
                         )
-                      : const Icon(Icons.check_rounded, size: 16),
-                  label: Text(saving ? 'Saving…' : 'Done'),
+                      : const Icon(Icons.check_rounded, size: 15),
+                  label: Text(saving ? 'Saving…' : 'Done', style: const TextStyle(fontSize: 12)),
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
                     backgroundColor: AppColors.success,
                   ),
                 ),
               ],
             ),
+            if (!isDesktop && zone != null) ...[
+              const SizedBox(height: 6),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: _buildZoneDetails(zone, activeVertexIndex),
+              ),
+            ],
             if (zone != null || !isDesktop) const SizedBox(height: AppSpacing.xs),
             if (zone != null)
-              Row(
-                children: [
-                  Text(
-                    zone.isCorridorLane
-                        ? 'Drag turn nodes along centerline · Tap "+" to insert turn'
-                        : 'Drag vertices to reshape · Tap "+" on edge to insert node',
-                    style: const TextStyle(
-                        fontSize: 11, color: AppColors.textTertiary),
-                  ),
-                  const Spacer(),
-                  if (onDeleteZone != null)
-                    TextButton.icon(
-                      onPressed: onDeleteZone,
-                      icon: const Icon(Icons.delete_outline_rounded,
-                          size: 15, color: AppColors.danger),
-                      label: const Text('Delete Zone',
-                          style: TextStyle(
-                              color: AppColors.danger, fontSize: 12)),
-                      style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    Text(
+                      zone.isCorridorLane
+                          ? 'Drag turn nodes along centerline · Tap "+" to insert turn'
+                          : 'Drag vertices to reshape · Tap "+" on edge to insert node',
+                      style: const TextStyle(
+                          fontSize: 11, color: AppColors.textTertiary),
                     ),
-                  const SizedBox(width: 4),
-                  TextButton(
-                    onPressed: onDeselect,
-                    style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact),
-                    child: const Text('Deselect',
-                        style: TextStyle(fontSize: 12)),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    if (onDeleteZone != null)
+                      TextButton.icon(
+                        onPressed: onDeleteZone,
+                        icon: const Icon(Icons.delete_outline_rounded,
+                            size: 14, color: AppColors.danger),
+                        label: const Text('Delete Zone',
+                            style: TextStyle(
+                                color: AppColors.danger, fontSize: 11.5)),
+                        style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0)),
+                      ),
+                    const SizedBox(width: 4),
+                    TextButton(
+                      onPressed: onDeselect,
+                      style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0)),
+                      child: const Text('Deselect',
+                          style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                ),
               )
             else if (!isDesktop)
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   OutlinedButton.icon(
                     onPressed: onAddZone,
-                    icon: const Icon(Icons.add_rounded, size: 15),
-                    label: const Text('Add Zone',
-                        style: TextStyle(fontSize: 12)),
+                    icon: const Icon(Icons.add_rounded, size: 14),
+                    label: const Text('+ Add Zone', style: TextStyle(fontSize: 11.5)),
                     style: OutlinedButton.styleFrom(
-                        visualDensity: VisualDensity.compact),
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Tap an existing zone to edit vertices.',
+                      style: TextStyle(
+                          fontSize: 11, color: AppColors.textSecondary),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ],
               ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildZoneDetails(MapZone zone, int? activeVertexIndex) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+          decoration: BoxDecoration(
+            color: zone.color.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: zone.color.withValues(alpha: 0.4)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(zone.icon, size: 12, color: zone.color),
+              const SizedBox(width: 4),
+              Text(
+                zone.name,
+                style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: zone.color),
+              ),
+              if (zone.speedLimitMps != null) ...[
+                const SizedBox(width: 5),
+                Text(
+                  '${zone.speedLimitMps} m/s',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: zone.color),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          zone.isCorridorLane
+              ? '${zone.laneCenterline.length} turns'
+              : '${zone.points.length} nodes',
+          style: const TextStyle(
+              fontSize: 11, color: AppColors.textSecondary),
+        ),
+        if (activeVertexIndex != null)
+          Text(
+            zone.isCorridorLane
+                ? ' (#${activeVertexIndex + 1} active)'
+                : ' (#${activeVertexIndex + 1} active)',
+            style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: AppColors.accent),
+          ),
+        if (zone.isCorridorLane) ...[
+          const SizedBox(width: 8),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('Width: ',
+                  style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary)),
+              IconButton(
+                icon: const Icon(Icons.remove_circle_outline_rounded,
+                    size: 15),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                tooltip: 'Decrease corridor width (-0.1m)',
+                onPressed: onUpdateLaneWidth != null && zone.laneWidth > 0.4
+                    ? () => onUpdateLaneWidth!(
+                        (zone.laneWidth - 0.1).clamp(0.3, 5.0))
+                    : null,
+              ),
+              const SizedBox(width: 2),
+              Text(
+                '${zone.laneWidth.toStringAsFixed(1)}m',
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF3B82F6)),
+              ),
+              const SizedBox(width: 2),
+              IconButton(
+                icon: const Icon(Icons.add_circle_outline_rounded,
+                    size: 15),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(),
+                tooltip: 'Increase corridor width (+0.1m)',
+                onPressed: onUpdateLaneWidth != null && zone.laneWidth < 5.0
+                    ? () => onUpdateLaneWidth!(
+                        (zone.laneWidth + 0.1).clamp(0.3, 5.0))
+                    : null,
+              ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 }
@@ -2816,8 +4001,13 @@ class _AddZoneDialogState extends State<_AddZoneDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: colors.border),
+      ),
+      backgroundColor: colors.surface,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520),
         child: Padding(
@@ -2855,8 +4045,8 @@ class _AddZoneDialogState extends State<_AddZoneDialog> {
                             widget.mapName != null
                                 ? 'Linked to map: ${widget.mapName}'
                                 : 'Define virtual zones & speed limits',
-                            style: const TextStyle(
-                                fontSize: 12, color: AppColors.textSecondary),
+                            style: TextStyle(
+                                fontSize: 12, color: colors.textSecondary),
                           ),
                         ],
                       ),
@@ -2917,12 +4107,12 @@ class _AddZoneDialogState extends State<_AddZoneDialog> {
                         decoration: BoxDecoration(
                           color: isSelected
                               ? type.defaultColor.withValues(alpha: 0.08)
-                              : AppColors.surfaceSunken,
+                              : colors.surfaceSunken,
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
                             color: isSelected
                                 ? type.defaultColor
-                                : AppColors.border,
+                                : colors.border,
                             width: isSelected ? 2.0 : 1.0,
                           ),
                         ),
@@ -3164,20 +4354,20 @@ class _AddZoneDialogState extends State<_AddZoneDialog> {
                   Container(
                     padding: const EdgeInsets.all(AppSpacing.sm),
                     decoration: BoxDecoration(
-                      color: AppColors.surfaceSunken,
+                      color: colors.surfaceSunken,
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppColors.border),
+                      border: Border.all(color: colors.border),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
                         Icon(Icons.info_outline_rounded,
-                            size: 16, color: AppColors.primary),
-                        SizedBox(width: AppSpacing.sm),
+                            size: 16, color: colors.primary),
+                        const SizedBox(width: AppSpacing.sm),
                         Expanded(
                           child: Text(
                             'Zone will be placed as a 2m × 2m rectangle. In the editor, drag any node or tap "+" on an edge to contour into custom polygon shapes.',
                             style: TextStyle(
-                                fontSize: 11, color: AppColors.textSecondary),
+                                fontSize: 11, color: colors.textSecondary),
                           ),
                         ),
                       ],
@@ -3285,6 +4475,542 @@ class _SaveLocationDialogState extends State<_SaveLocationDialog> {
           child: const Text('Save'),
         ),
       ],
+    );
+  }
+}
+
+class _RoadNetworkEditorHud extends StatelessWidget {
+  const _RoadNetworkEditorHud({
+    required this.selectedNodeId,
+    required this.selectedEdgeId,
+    required this.linkingStartNodeId,
+    required this.addingNodeMode,
+    required this.saving,
+    this.mapName,
+    required this.onToggleAddNodeMode,
+    this.onStartConnect,
+    required this.onCancelConnect,
+    this.onDeleteSelected,
+    required this.onClearAll,
+    required this.onDeselect,
+    required this.onDone,
+    this.onToggleEdgeDirection,
+    this.onSetEdgeSpeedLimit,
+    this.onRenameSelectedNode,
+  });
+
+  final int? selectedNodeId;
+  final int? selectedEdgeId;
+  final int? linkingStartNodeId;
+  final bool addingNodeMode;
+  final bool saving;
+  final String? mapName;
+  final VoidCallback onToggleAddNodeMode;
+  final VoidCallback? onStartConnect;
+  final VoidCallback onCancelConnect;
+  final VoidCallback? onDeleteSelected;
+  final VoidCallback onClearAll;
+  final VoidCallback onDeselect;
+  final VoidCallback onDone;
+  final void Function(int edgeId)? onToggleEdgeDirection;
+  final void Function(int edgeId, double? speedLimit)? onSetEdgeSpeedLimit;
+  final VoidCallback? onRenameSelectedNode;
+
+  @override
+  Widget build(BuildContext context) {
+    final rn = RoadNetworkController.instance.value;
+
+    final selectedNode = selectedNodeId != null
+        ? rn?.nodes.where((n) => n.id == selectedNodeId).firstOrNull
+        : null;
+    final selectedEdge = selectedEdgeId != null
+        ? rn?.edges.where((e) => e.id == selectedEdgeId).firstOrNull
+        : null;
+
+    // Traffic console palette
+    const asphaltBg = Color(0xFF0F172A);
+    const trafficAmber = Color(0xFFF59E0B);
+    const trafficYellow = Color(0xFFFBBF24);
+    const trafficCyan = Color(0xFF06B6D4);
+    const trafficGreen = Color(0xFF10B981);
+    const trafficRed = Color(0xFFEF4444);
+    const slateBorder = Color(0xFF334155);
+
+    Widget buildStatusWidget() {
+      if (addingNodeMode) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: trafficAmber.withValues(alpha: 0.22),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: trafficAmber, width: 1.2),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.ads_click_rounded, size: 13, color: trafficAmber),
+              SizedBox(width: 5),
+              Text(
+                'CONTINUOUS ADD: CLICK MAP TO PLACE JUNCTIONS',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: trafficYellow),
+              ),
+            ],
+          ),
+        );
+      } else if (linkingStartNodeId != null) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: trafficCyan.withValues(alpha: 0.22),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: trafficCyan, width: 1.2),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.compare_arrows_rounded, size: 13, color: trafficCyan),
+              const SizedBox(width: 5),
+              Text(
+                'CONNECTING: TAP NEXT JUNCTION TO LINK FROM #$linkingStartNodeId',
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF67E8F9)),
+              ),
+            ],
+          ),
+        );
+      } else if (selectedNode != null) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0369A1).withValues(alpha: 0.25),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.5)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${selectedNode.name} (#${selectedNode.id}) (${selectedNode.x.toStringAsFixed(2)}, ${selectedNode.y.toStringAsFixed(2)})',
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF38BDF8)),
+              ),
+              if (onRenameSelectedNode != null) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  onTap: onRenameSelectedNode,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0284C7),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.edit_note_rounded, size: 13, color: Colors.white),
+                        SizedBox(width: 3),
+                        Text('Rename', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      } else if (selectedEdge != null) {
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+          decoration: BoxDecoration(
+            color: const Color(0xFF065F46).withValues(alpha: 0.25),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+                color: const Color(0xFF34D399).withValues(alpha: 0.5)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Road #${selectedEdge.id}: Node ${selectedEdge.startId} ${selectedEdge.bidirectional ? "⇄" : "→"} Node ${selectedEdge.endId}',
+                style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF34D399)),
+              ),
+              if (selectedEdge.speedLimit != null) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: trafficRed.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: trafficRed.withValues(alpha: 0.6)),
+                  ),
+                  child: Text(
+                    '${selectedEdge.speedLimit!.toStringAsFixed(2)} m/s',
+                    style: const TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFFFCA5A5)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      } else {
+        return const Text(
+          'Tap "+ Add Junctions" then map, or "Connect Roadways" to link.',
+          style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+          overflow: TextOverflow.ellipsis,
+        );
+      }
+    }
+
+    Widget buildDoneButton() {
+      return FilledButton.icon(
+        onPressed: saving ? null : onDone,
+        icon: saving
+            ? const SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white),
+              )
+            : const Icon(Icons.check_circle_rounded, size: 15),
+        label: Text(saving ? 'Saving…' : 'Done', style: const TextStyle(fontSize: 12)),
+        style: FilledButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+          backgroundColor: trafficGreen,
+          foregroundColor: Colors.white,
+        ),
+      );
+    }
+
+    List<Widget> buildControlButtons() {
+      return [
+        // Continuous Add / Done Adding Button
+        FilledButton.icon(
+          onPressed: onToggleAddNodeMode,
+          icon: Icon(
+            addingNodeMode
+                ? Icons.check_rounded
+                : Icons.add_location_alt_rounded,
+            size: 14,
+          ),
+          label: Text(addingNodeMode ? '✓ Done Adding' : '+ Add Junctions', style: const TextStyle(fontSize: 11.5)),
+          style: FilledButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+            backgroundColor: addingNodeMode
+                ? trafficGreen
+                : trafficAmber,
+            foregroundColor: Colors.white,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        // Connect Roadway / Stop Linking Button
+        if (linkingStartNodeId != null) ...[
+          OutlinedButton.icon(
+            onPressed: onCancelConnect,
+            icon: const Icon(Icons.close_rounded, size: 14, color: trafficRed),
+            label: const Text('✕ Stop Linking', style: TextStyle(color: trafficRed, fontWeight: FontWeight.bold, fontSize: 11.5)),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+              side: const BorderSide(color: trafficRed, width: 1.5),
+            ),
+          ),
+        ] else ...[
+          FilledButton.tonalIcon(
+            onPressed: onStartConnect,
+            icon: const Icon(Icons.alt_route_rounded, size: 14),
+            label: Text(selectedNode != null ? '⇌ Connect from #${selectedNode.id}' : '⇌ Connect Roadways', style: const TextStyle(fontSize: 11.5)),
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+              backgroundColor: const Color(0xFF0284C7),
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
+        // Edge quick controls
+        if (selectedEdge != null) ...[
+          const SizedBox(width: AppSpacing.xs),
+          FilledButton.tonalIcon(
+            onPressed: onToggleEdgeDirection != null
+                ? () => onToggleEdgeDirection!(selectedEdge.id)
+                : null,
+            icon: Icon(
+              selectedEdge.bidirectional ? Icons.swap_horiz_rounded : Icons.arrow_forward_rounded,
+              size: 13,
+              color: selectedEdge.bidirectional ? trafficCyan : trafficYellow,
+            ),
+            label: Text(
+              selectedEdge.bidirectional ? 'Two-Way ⇄' : 'One-Way →',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.bold,
+                color: selectedEdge.bidirectional ? trafficCyan : trafficYellow,
+              ),
+            ),
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+              backgroundColor: const Color(0xFF1E293B),
+            ),
+          ),
+          const SizedBox(width: 4),
+          PopupMenuButton<double?>(
+            tooltip: 'Speed Limit',
+            initialValue: selectedEdge.speedLimit,
+            onSelected: (val) => onSetEdgeSpeedLimit?.call(selectedEdge.id, val),
+            color: const Color(0xFF1E293B),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1E293B),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFF475569)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.speed_rounded, size: 12, color: trafficAmber),
+                  const SizedBox(width: 3),
+                  Text(
+                    selectedEdge.speedLimit != null
+                        ? '${selectedEdge.speedLimit!.toStringAsFixed(2)} m/s'
+                        : 'No Limit',
+                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFF1F5F9)),
+                  ),
+                  const Icon(Icons.arrow_drop_down, size: 13, color: Color(0xFF94A3B8)),
+                ],
+              ),
+            ),
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: null,
+                child: Text('No Limit', style: TextStyle(color: Colors.white)),
+              ),
+              const PopupMenuItem(
+                value: 0.30,
+                child: Text('0.30 m/s (Cautious)', style: TextStyle(color: Colors.white)),
+              ),
+              const PopupMenuItem(
+                value: 0.45,
+                child: Text('0.45 m/s (Standard)', style: TextStyle(color: Colors.white)),
+              ),
+              const PopupMenuItem(
+                value: 0.60,
+                child: Text('0.60 m/s (Express)', style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        ],
+        // Delete Action
+        if (onDeleteSelected != null) ...[
+          const SizedBox(width: AppSpacing.xs),
+          TextButton.icon(
+            onPressed: onDeleteSelected,
+            icon: const Icon(Icons.delete_outline_rounded,
+                size: 14, color: trafficRed),
+            label: Text(
+              selectedNode != null ? 'Delete Junction' : 'Delete Road',
+              style: const TextStyle(
+                  color: trafficRed, fontSize: 11.5, fontWeight: FontWeight.bold),
+            ),
+            style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0)),
+          ),
+        ],
+        // Deselect
+        if (selectedNode != null || selectedEdge != null || linkingStartNodeId != null) ...[
+          const SizedBox(width: AppSpacing.xs),
+          TextButton(
+            onPressed: onDeselect,
+            style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0)),
+            child: const Text('Deselect',
+                style: TextStyle(color: Color(0xFF94A3B8), fontSize: 11.5)),
+          ),
+        ],
+        // Clear All
+        const SizedBox(width: AppSpacing.xs),
+        TextButton.icon(
+          onPressed: onClearAll,
+          icon: const Icon(Icons.delete_sweep_rounded,
+              size: 14, color: Color(0xFF64748B)),
+          label: const Text('Clear All',
+              style: TextStyle(
+                  color: Color(0xFF64748B), fontSize: 11.5)),
+          style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0)),
+        ),
+      ];
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 720;
+
+        return Container(
+          decoration: BoxDecoration(
+            color: asphaltBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: addingNodeMode
+                  ? trafficAmber
+                  : (linkingStartNodeId != null
+                      ? trafficCyan
+                      : (selectedNode != null || selectedEdge != null ? trafficCyan : slateBorder)),
+              width: 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.45),
+                blurRadius: 16,
+                offset: const Offset(0, 4),
+              ),
+              if (addingNodeMode)
+                BoxShadow(
+                  color: trafficAmber.withValues(alpha: 0.35),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                ),
+              if (linkingStartNodeId != null)
+                BoxShadow(
+                  color: trafficCyan.withValues(alpha: 0.35),
+                  blurRadius: 14,
+                  spreadRadius: 1,
+                ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12.5),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Top caution stripe
+                Container(
+                  height: 3.5,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: addingNodeMode
+                          ? [trafficAmber, trafficYellow, trafficAmber]
+                          : (linkingStartNodeId != null
+                              ? [trafficCyan, const Color(0xFF38BDF8), trafficCyan]
+                              : [const Color(0xFF475569), trafficAmber, const Color(0xFF475569)]),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm, vertical: 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Header Row
+                      Row(
+                        children: [
+                          // Traffic Badge
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+                            decoration: BoxDecoration(
+                              color: trafficAmber.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: trafficAmber.withValues(alpha: 0.4)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.traffic_rounded, size: 13, color: trafficAmber),
+                                const SizedBox(width: 4),
+                                Text(
+                                  isCompact ? 'TRAFFIC' : 'TRAFFIC NETWORK${mapName != null ? " · $mapName" : ""}',
+                                  style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.5,
+                                      color: Color(0xFFF8FAFC)),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          // Stats Badge
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF1E293B),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: const Color(0xFF475569)),
+                            ),
+                            child: Text(
+                              isCompact
+                                  ? '${rn?.nodes.length ?? 0}J · ${rn?.edges.length ?? 0}R'
+                                  : '${rn?.nodes.length ?? 0} Junctions  ·  ${rn?.edges.length ?? 0} Roadways',
+                              style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFE2E8F0)),
+                            ),
+                          ),
+                          if (!isCompact) ...[
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: buildStatusWidget(),
+                              ),
+                            ),
+                          ] else ...[
+                            const Spacer(),
+                          ],
+                          buildDoneButton(),
+                        ],
+                      ),
+                      // Sub-row status for compact mobile screen
+                      if (isCompact && (addingNodeMode || linkingStartNodeId != null || selectedNode != null || selectedEdge != null)) ...[
+                        const SizedBox(height: 6),
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: buildStatusWidget(),
+                        ),
+                      ],
+                      const SizedBox(height: 7),
+                      // Action buttons wrapped in horizontal scroll so it NEVER overflows
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: buildControlButtons(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -128,6 +129,20 @@ class SdkApiService {
       _send('GET', '/api/v1/system/health');
   Future<Map<String, dynamic>> systemTemperature() =>
       _send('GET', '/api/v1/state/temperature');
+  Future<Map<String, dynamic>> wifiStatus() =>
+      _send('GET', '/api/v1/system/wifi/status');
+  Future<Map<String, dynamic>> wifiScan() =>
+      _send('GET', '/api/v1/system/wifi/scan');
+  Future<Map<String, dynamic>> wifiConnect({
+    required String ssid,
+    String password = '',
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/system/wifi/connect',
+        body: {'ssid': ssid, 'password': password},
+        timeout: const Duration(seconds: 35),
+      );
 
 
   /// Factory-resets the robot: wipes all saved maps, waypoints, missions,
@@ -167,6 +182,28 @@ class SdkApiService {
         timeout: const Duration(seconds: 10),
       );
 
+  // -- Setup / Onboarding ----------------------------------------------------
+
+  /// Fetches setup wizard / onboarding status from the robot.
+  Future<Map<String, dynamic>> getSetupStatus() =>
+      _send('GET', '/api/v1/system/setup');
+
+  /// Updates setup status (step or completion) on the robot.
+  Future<Map<String, dynamic>> updateSetupStatus({
+    bool? dismissed,
+    bool? completed,
+    int? step,
+  }) =>
+      _send('POST', '/api/v1/system/setup', body: {
+        if (dismissed != null) 'dismissed': dismissed,
+        if (completed != null) 'completed': completed,
+        if (step != null) 'step': step,
+      });
+
+  /// Dismisses setup wizard on the robot so it returns to the Dashboard.
+  Future<Map<String, dynamic>> dismissSetup() =>
+      _send('POST', '/api/v1/system/setup/dismiss');
+
   // -- state -----------------------------------------------------------------
 
   /// Full BMS telemetry — `data` carries percentage/voltage/current/
@@ -196,10 +233,12 @@ class SdkApiService {
       {double? x,
       double? y,
       double theta = 0.0,
-      String type = 'waypoint'}) async {
+      String type = 'waypoint',
+      String? map}) async {
     final resp = await _send('POST', '/api/v1/waypoints', body: {
       'name': name,
       'type': type,
+      if (map != null) 'map': map,
       if (x != null && y != null) ...{'x': x, 'y': y, 'theta': theta},
     });
     return resp['waypoint'] as Map<String, dynamic>;
@@ -210,17 +249,63 @@ class SdkApiService {
 
   // -- navigation ------------------------------------------------------------
 
-  Future<void> goToWaypoint(String name, {bool replace = false}) =>
+  Future<void> goToWaypoint(
+    String name, {
+    bool replace = false,
+    String routingMode = 'free_space',
+    String reroutePolicy = 'wait_then_reroute',
+    double waitTimeoutSec = 5.0,
+  }) =>
       _send('POST', '/api/v1/navigation/goto',
-          body: {'waypoint': name, if (replace) 'replace': true},
+          body: {
+            'waypoint': name,
+            if (replace) 'replace': true,
+            if (routingMode != 'free_space') 'routing_mode': routingMode,
+            if (routingMode != 'free_space') 'reroute_policy': reroutePolicy,
+            if (routingMode != 'free_space') 'wait_timeout_sec': waitTimeoutSec,
+          },
           timeout: const Duration(seconds: 35));
 
-  Future<void> goToPose(double x, double y,
-          {double theta = 0.0, bool replace = false}) =>
+  Future<void> goToPose(
+    double x,
+    double y, {
+    double theta = 0.0,
+    bool replace = false,
+    String routingMode = 'free_space',
+    String reroutePolicy = 'wait_then_reroute',
+    double waitTimeoutSec = 5.0,
+  }) =>
       _send(
         'POST',
         '/api/v1/navigation/goto',
-        body: {'x': x, 'y': y, 'theta': theta, if (replace) 'replace': true},
+        body: {
+          'x': x,
+          'y': y,
+          'theta': theta,
+          if (replace) 'replace': true,
+          if (routingMode != 'free_space') 'routing_mode': routingMode,
+          if (routingMode != 'free_space') 'reroute_policy': reroutePolicy,
+          if (routingMode != 'free_space') 'wait_timeout_sec': waitTimeoutSec,
+        },
+        timeout: const Duration(seconds: 35),
+      );
+
+  Future<void> goToRouteNode(
+    int nodeId, {
+    bool replace = false,
+    String reroutePolicy = 'wait_then_reroute',
+    double waitTimeoutSec = 5.0,
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/navigation/route',
+        body: {
+          'goal_id': nodeId,
+          'routing_mode': 'road_network',
+          if (replace) 'replace': true,
+          'reroute_policy': reroutePolicy,
+          'wait_timeout_sec': waitTimeoutSec,
+        },
         timeout: const Duration(seconds: 35),
       );
 
@@ -243,25 +328,42 @@ class SdkApiService {
       _send('POST', '/api/v1/navigation/localize',
           body: {'x': x, 'y': y, 'theta': theta});
 
-  /// Triggers AMCL /reinitialize_global_localization to disperse particle cloud
-  /// across map free space for global relocalization recovery.
-  Future<void> reinitializeGlobalLocalization() =>
-      _send('POST', '/api/v1/navigation/relocalize/global');
+  /// Triggers autonomous AMCL global relocalization: disperses particle cloud
+  /// across map free space and smoothly rotates the robot in place (multi-try auto-scan)
+  /// until particles converge below threshold.
+  Future<Map<String, dynamic>> reinitializeGlobalLocalization({
+    bool spin = true,
+    int maxTries = 3,
+    double timeoutSec = 50.0,
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/navigation/relocalize/global',
+        body: {
+          'spin': spin,
+          'max_tries': maxTries,
+          'timeout_sec': timeoutSec,
+        },
+        timeout: Duration(seconds: (timeoutSec + 15).toInt()),
+      );
 
-  /// Autonomous 360° relocalization recovery: disperses AMCL particles and
-  /// smoothly rotates the robot in place until particles converge below threshold.
+  /// Autonomous relocalization recovery: disperses AMCL particles and
+  /// smoothly rotates the robot in place across multiple scan tries until
+  /// particles converge below threshold.
   Future<Map<String, dynamic>> recoverRelocalization({
-    double angularVel = 0.35,
-    double timeoutSec = 22.0,
+    double angularVel = 0.38,
+    int maxTries = 3,
+    double timeoutSec = 50.0,
   }) =>
       _send(
         'POST',
         '/api/v1/navigation/relocalize/recover',
         body: {
           'angular_vel': angularVel,
+          'max_tries': maxTries,
           'timeout_sec': timeoutSec,
         },
-        timeout: Duration(seconds: (timeoutSec + 10).toInt()),
+        timeout: Duration(seconds: (timeoutSec + 15).toInt()),
       );
 
   // -- docking ---------------------------------------------------------------
@@ -287,9 +389,30 @@ class SdkApiService {
     required double x,
     required double y,
     double theta = 0.0,
+    bool useCompass = false,
+    String? map,
   }) =>
       _send('PUT', '/api/v1/dock/pose',
-          body: {'x': x, 'y': y, 'theta': theta});
+          body: {
+            'x': x,
+            'y': y,
+            'theta': theta,
+            if (useCompass) 'use_compass': true,
+            if (map != null) 'map': map,
+          });
+
+  Future<Map<String, dynamic>> gotoCompass({
+    required double x,
+    required double y,
+    required double compassDeg,
+    bool replace = true,
+  }) =>
+      _send('POST', '/api/v1/navigation/goto_compass', body: {
+        'x': x,
+        'y': y,
+        'theta': compassDeg,
+        'replace': replace,
+      });
 
   /// Permanently removes the saved dock pose from the robot.
   Future<void> deleteDockPose() => _send('DELETE', '/api/v1/dock/pose');
@@ -394,6 +517,33 @@ class SdkApiService {
 
   Future<void> stopMotion() => _send('POST', '/api/v1/motion/stop');
 
+  /// Fetches dynamic motion & docking tuning parameters from the robot database.
+  Future<Map<String, dynamic>> getMotionSettings() =>
+      _send('GET', '/api/v1/motion/settings');
+
+  /// Persists motion & docking tuning parameters to the robot database within safety clamps.
+  Future<Map<String, dynamic>> saveMotionSettings(Map<String, dynamic> settings) =>
+      _send('PUT', '/api/v1/motion/settings', body: settings);
+
+  /// Restores motion & docking tuning parameters to their calibrated baseline defaults.
+  Future<Map<String, dynamic>> restoreMotionSettingsDefaults() =>
+      _send('POST', '/api/v1/motion/settings/restore_defaults');
+
+  /// Persists present motion settings as the new default speeds in the robot database.
+  Future<Map<String, dynamic>> setCurrentAsDefaultMotionSettings() =>
+      _send('POST', '/api/v1/motion/settings/set_as_default');
+
+  // -- imu & compass calibration -----------------------------------------------
+
+  Future<Map<String, dynamic>> getImuCalibrationStatus() =>
+      _send('GET', '/api/v1/imu/calibrate');
+
+  Future<Map<String, dynamic>> startImuCalibration() =>
+      _send('POST', '/api/v1/imu/calibrate', body: {});
+
+  Future<Map<String, dynamic>> cancelImuCalibration() =>
+      _send('POST', '/api/v1/imu/calibrate/cancel', body: {});
+
   /// Fetches the currently loaded map name from the robot.
   Future<String?> getCurrentMap() async {
     try {
@@ -436,6 +586,36 @@ class SdkApiService {
         : '/api/v1/zones/${Uri.encodeComponent(zoneId)}';
     return await _send('DELETE', path);
   }
+
+  // -- road network -------------------------------------------------------------
+
+  Future<Map<String, dynamic>> getRoadNetwork({String? mapName}) async {
+    final path = mapName != null && mapName.isNotEmpty
+        ? '/api/v1/maps/${Uri.encodeComponent(mapName)}/road_network'
+        : '/api/v1/road_network';
+    return await _send('GET', path);
+  }
+
+  Future<Map<String, dynamic>> saveRoadNetwork(Map<String, dynamic> geoJson,
+      {String? mapName}) async {
+    final path = mapName != null && mapName.isNotEmpty
+        ? '/api/v1/maps/${Uri.encodeComponent(mapName)}/road_network'
+        : '/api/v1/road_network';
+    return await _send('POST', path, body: {
+      if (mapName != null && mapName.isNotEmpty) 'map': mapName,
+      'geojson': geoJson,
+    });
+  }
+
+  Future<Map<String, dynamic>> deleteRoadNetwork({String? mapName}) async {
+    final path = mapName != null && mapName.isNotEmpty
+        ? '/api/v1/maps/${Uri.encodeComponent(mapName)}/road_network'
+        : '/api/v1/road_network';
+    return await _send('DELETE', path);
+  }
+
+  Future<Map<String, dynamic>> triggerRoadReroute() =>
+      _send('POST', '/api/v1/road_network/reroute');
 
   // -- missions ----------------------------------------------------------------
 
@@ -662,4 +842,200 @@ class SdkApiService {
 
   Future<void> deleteRobotMedia(String filename) =>
       _send('DELETE', '/api/v1/media/${Uri.encodeComponent(filename)}');
+
+  // -- Live Voice Assistant & Recognition -------------------------------------
+
+  Future<Map<String, dynamic>> triggerVoiceListen({
+    double durationSec = 4.0,
+    bool autoReply = true,
+  }) async {
+    return _send(
+      'POST',
+      '/api/v1/voice/listen',
+      body: {
+        'duration_sec': durationSec,
+        'auto_reply': autoReply,
+      },
+      timeout: const Duration(seconds: 15),
+    );
+  }
+
+  Future<Map<String, dynamic>> sendVoiceChat(
+    String message, {
+    bool speak = true,
+  }) async {
+    return _send(
+      'POST',
+      '/api/v1/voice/chat',
+      body: {
+        'message': message,
+        'speak': speak,
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> getVoiceDialog() =>
+      _send('GET', '/api/v1/voice/dialog');
+
+  Future<Map<String, dynamic>> clearVoiceDialog() =>
+      _send('DELETE', '/api/v1/voice/dialog');
+
+  Future<Map<String, dynamic>> getVoiceStatus() =>
+      _send('GET', '/api/v1/voice/status');
+
+  Future<Map<String, dynamic>> toggleVoiceMute({bool? muted}) =>
+      _send('POST', '/api/v1/voice/mute',
+          body: muted != null ? {'muted': muted} : {});
+
+  Future<Map<String, dynamic>> getVoiceConfig() =>
+      _send('GET', '/api/v1/voice/config');
+
+  Future<Map<String, dynamic>> setVoiceConfig({
+    String? groqApiKey,
+    String? geminiApiKey,
+    String? modelPreference,
+  }) {
+    final body = <String, dynamic>{};
+    if (groqApiKey != null) body['groq_api_key'] = groqApiKey;
+    if (geminiApiKey != null) body['gemini_api_key'] = geminiApiKey;
+    if (modelPreference != null) body['model_preference'] = modelPreference;
+    return _send('POST', '/api/v1/voice/config', body: body);
+  }
+
+  // -- map editor & post-processing ------------------------------------------
+
+  Future<Map<String, dynamic>> getMapGrid(String name) =>
+      _send('GET', '/api/v1/maps/${Uri.encodeComponent(name)}/grid',
+          timeout: const Duration(seconds: 15));
+
+  Future<Map<String, dynamic>> saveMapGrid(String name, String dataB64) =>
+      _send('PUT', '/api/v1/maps/${Uri.encodeComponent(name)}/grid',
+          body: {'data_b64': dataB64},
+          timeout: const Duration(seconds: 20));
+
+  Future<Map<String, dynamic>> postprocessMap(String name) =>
+      _send('POST', '/api/v1/maps/${Uri.encodeComponent(name)}/postprocess',
+          timeout: const Duration(seconds: 20));
+
+  Future<Map<String, dynamic>> rotateMap(
+    String name, {
+    double? angleDeg,
+    String? direction,
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/maps/${Uri.encodeComponent(name)}/rotate',
+        body: {
+          if (angleDeg != null) 'angle_deg': angleDeg,
+          if (direction != null) 'direction': direction,
+        },
+        timeout: const Duration(seconds: 30),
+      );
+
+  Future<Map<String, dynamic>> saveCurrentLocation(
+    String name, {
+    String type = 'waypoint',
+    double? x,
+    double? y,
+    double? theta,
+  }) async {
+    final body = <String, dynamic>{
+      'name': name,
+      'type': type,
+      if (x != null && y != null) ...{
+        'x': x,
+        'y': y,
+        'theta': theta ?? 0.0,
+      },
+    };
+    try {
+      return await _send('POST', '/api/v1/waypoints/save_current', body: body);
+    } on SdkApiException catch (e) {
+      if (e.status == 404 || (e.status == 409 && x != null && y != null)) {
+        return _send('POST', '/api/v1/waypoints', body: body);
+      }
+      rethrow;
+    }
+  }
+
+  // -- 15-day persistent error & fault logs ----------------------------------
+
+  Future<Map<String, dynamic>> getErrorLogs({
+    int days = 15,
+    String severity = 'all',
+    int limit = 500,
+    int? page,
+    int? offset,
+  }) =>
+      _send(
+        'GET',
+        '/api/v1/logs',
+        query: {
+          'days': '$days',
+          'severity': severity,
+          'limit': '$limit',
+          if (page != null) 'page': '$page',
+          if (offset != null) 'offset': '$offset',
+        },
+        timeout: const Duration(seconds: 12),
+      );
+
+  Future<Map<String, dynamic>> cleanErrorLogs({int? olderThanDays}) => _send(
+        'POST',
+        '/api/v1/logs/clean',
+        body: {
+          if (olderThanDays != null) 'older_than_days': olderThanDays,
+        },
+        timeout: const Duration(seconds: 12),
+      );
+
+  // -- fleet cloning & backup (ZIP export/import + P2P 4-digit master/clone) --
+
+  Future<Uint8List> exportFleetZip() async {
+    final uri = Uri.parse('http://$robotIp:$port/api/v1/fleet/export');
+    try {
+      final resp = await http.get(uri).timeout(const Duration(seconds: 60));
+      if (resp.statusCode != 200) {
+        throw SdkApiException('export_failed', 'Export failed (${resp.statusCode})', const {}, resp.statusCode);
+      }
+      return resp.bodyBytes;
+    } on SdkApiException {
+      rethrow;
+    } catch (e) {
+      throw SdkApiException('unreachable', 'Failed to export fleet ZIP: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>> importFleetZip(Uint8List zipBytes) => _send(
+        'POST',
+        '/api/v1/fleet/import',
+        body: {'zip_b64': base64Encode(zipBytes)},
+        timeout: const Duration(seconds: 90),
+      );
+
+  Future<Map<String, dynamic>> startMasterClone() =>
+      _send('POST', '/api/v1/fleet/master/start',
+          body: const {}, timeout: const Duration(seconds: 30));
+
+  Future<Map<String, dynamic>> stopMasterClone() =>
+      _send('POST', '/api/v1/fleet/master/stop',
+          body: const {}, timeout: const Duration(seconds: 10));
+
+  Future<Map<String, dynamic>> masterCloneStatus() =>
+      _send('GET', '/api/v1/fleet/master/status');
+
+  Future<Map<String, dynamic>> applyCloneFromMaster({
+    required String code,
+    String? masterIp,
+  }) =>
+      _send(
+        'POST',
+        '/api/v1/fleet/clone/apply',
+        body: {
+          'code': code,
+          if (masterIp != null && masterIp.trim().isNotEmpty)
+            'master_ip': masterIp.trim(),
+        },
+        timeout: const Duration(seconds: 90),
+      );
 }

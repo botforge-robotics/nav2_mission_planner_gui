@@ -23,6 +23,7 @@ import '../theme/app_theme.dart';
 import '../theme/breakpoints.dart';
 import '../utils/localize_at_dock.dart';
 import '../services/zones_controller.dart';
+import '../services/road_network_controller.dart';
 import '../widgets/design/animated_metric.dart';
 
 import '../widgets/design/fade_in.dart';
@@ -36,6 +37,7 @@ import 'maps/map_view_screen.dart';
 import 'maps/maps_list_screen.dart';
 import 'maps/create_map_screen.dart';
 import 'media/robot_media_screen.dart';
+import 'voice/voice_assistant_screen.dart';
 import 'missions/graph/ui_interaction_dialog.dart';
 
 /// Reference §4 (Dashboard & Home). Core telemetry (battery, speed,
@@ -158,19 +160,32 @@ class _DashboardContentState extends State<_DashboardContent> {
   }
 
   Widget _buildRobotScreenActiveBanner() {
+    final colors = AppColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final inter = _activeRobotInteraction;
     final p = inter?['params'] as Map<String, dynamic>? ?? {};
     final title = inter?['title']?.toString() ?? p['title']?.toString() ?? 'Web Browser';
     final subtype = (inter?['subtype'] ?? p['subtype'] ?? 'browser').toString().toLowerCase();
     final isBrowser = subtype == 'browser';
 
+    final accentColor = isBrowser ? const Color(0xFF0D9488) : colors.primary;
+    final bgColor = isBrowser
+        ? (isDark ? const Color(0xFF134E4A).withValues(alpha: 0.25) : const Color(0xFFF0FDFA))
+        : (isDark ? colors.primary.withValues(alpha: 0.12) : const Color(0xFFFFF3EE));
+    final borderColor = isBrowser
+        ? (isDark ? const Color(0xFF0D9488).withValues(alpha: 0.5) : const Color(0xFF99F6E4))
+        : (isDark ? colors.primary.withValues(alpha: 0.5) : const Color(0xFFFFD4C2));
+    final titleColor = isBrowser
+        ? (isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E))
+        : colors.textPrimary;
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
-        color: isBrowser ? const Color(0xFFF0FDFA) : const Color(0xFFFFF3EE),
+        color: bgColor,
         borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(
-          color: isBrowser ? const Color(0xFF99F6E4) : const Color(0xFFFFD4C2),
+          color: borderColor,
           width: 1.2,
         ),
       ),
@@ -179,12 +194,12 @@ class _DashboardContentState extends State<_DashboardContent> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: (isBrowser ? const Color(0xFF0D9488) : AppColors.primary).withValues(alpha: 0.12),
+              color: accentColor.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
             child: Icon(
               isBrowser ? Icons.language_rounded : Icons.tablet_mac_rounded,
-              color: isBrowser ? const Color(0xFF0D9488) : AppColors.primary,
+              color: accentColor,
               size: 20,
             ),
           ),
@@ -198,7 +213,7 @@ class _DashboardContentState extends State<_DashboardContent> {
                     Text(
                       isBrowser ? 'Mission In Progress: Web Browser on Robot Screen' : 'Active on Robot Screen ($subtype)',
                       style: TextStyle(
-                        color: isBrowser ? const Color(0xFF0F766E) : AppColors.textPrimary,
+                        color: titleColor,
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
                       ),
@@ -207,13 +222,13 @@ class _DashboardContentState extends State<_DashboardContent> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: (isBrowser ? const Color(0xFF0D9488) : AppColors.primary).withValues(alpha: 0.1),
+                        color: accentColor.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         'ROBOT SCREEN',
                         style: TextStyle(
-                          color: isBrowser ? const Color(0xFF0D9488) : AppColors.primary,
+                          color: accentColor,
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
                         ),
@@ -226,7 +241,7 @@ class _DashboardContentState extends State<_DashboardContent> {
                   isBrowser
                       ? 'The robot is currently presenting "$title" on its physical touchscreen. Mission will automatically advance once closed on the robot.'
                       : 'Awaiting physical interaction on the robot screen terminal.',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 11.5),
+                  style: TextStyle(color: colors.textSecondary, fontSize: 11.5),
                 ),
               ],
             ),
@@ -286,6 +301,16 @@ class _DashboardContentState extends State<_DashboardContent> {
                 ));
               },
             ),
+            if (isDesktop)
+              IconButton(
+                icon: const Icon(Icons.mic_none_rounded),
+                tooltip: 'Live Voice Assistant',
+                onPressed: () {
+                  Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => VoiceAssistantScreen(robotIp: widget.robot.ip),
+                  ));
+                },
+              ),
             _AppBarBatteryWidget(telemetry: telemetry),
           ],
         ],
@@ -462,6 +487,7 @@ class _RobotCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final battery = telemetry.batteryPercentage;
     final status = deriveRobotStatus(telemetry: telemetry, sdkState: sdkState);
     final charging = telemetry.chargeStatus == ChargeStatus.charging ||
@@ -709,26 +735,20 @@ class _RobotCard extends StatelessWidget {
                               StatusPulseDot(
                                   color: statusColor, live: livePulse, size: 8),
                               const SizedBox(width: 6),
-                              AnimatedSwitcher(
-                                duration: AppMotion.fast,
-                                child: Text(
-                                  'Online · $statusLabel',
-                                  key: ValueKey('${status}_$isStopping'),
-                                  style: const TextStyle(
-                                      color: AppColors.textSecondary),
-                                ),
+                              Icon(status.icon, size: 14, color: statusColor),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Online · $statusLabel',
+                                style: TextStyle(
+                                    color: colors.textSecondary),
                               ),
                             ],
                           ),
                           const SizedBox(height: 4),
-                          AnimatedSwitcher(
-                            duration: AppMotion.fast,
-                            child: Text(
-                              subtitle,
-                              key: ValueKey('subtitle-$status-$isStopping'),
-                              style: const TextStyle(
-                                  color: AppColors.textTertiary, fontSize: 13),
-                            ),
+                          Text(
+                            subtitle,
+                            style: TextStyle(
+                                color: colors.textTertiary, fontSize: 13),
                           ),
                         ],
                       ),
@@ -752,7 +772,7 @@ class _RobotCard extends StatelessWidget {
                 Icon(
                   charging ? Icons.bolt_rounded : Icons.battery_full_rounded,
                   size: 16,
-                  color: charging ? AppColors.success : AppColors.textSecondary,
+                  color: charging ? AppColors.success : colors.textSecondary,
                 ),
                 const SizedBox(width: 4),
                 AnimatedMetricText(
@@ -765,8 +785,8 @@ class _RobotCard extends StatelessWidget {
             const SizedBox(height: AppSpacing.xs),
             AnimatedMetricBar(
               value: battery != null ? battery / 100 : 0,
-              backgroundColor: AppColors.border,
-              color: charging ? AppColors.success : AppColors.primary,
+              backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+              color: charging ? AppColors.success : colors.primary,
             ),
           ],
         ),
@@ -1076,6 +1096,31 @@ class _DashboardTasksOverviewCardState extends State<_DashboardTasksOverviewCard
   }
 }
 
+String _formatMissionProgressText(SdkState sdkState) {
+  final status = sdkState.missionStatus?.toLowerCase();
+  if (status == null || status == 'idle' || status == '') return 'IDLE';
+  if (status == 'paused' && sdkState.pauseReason == 'low_battery') {
+    return 'PAUSED (CHARGING)';
+  }
+
+  final parts = <String>[status.toUpperCase()];
+  if (sdkState.stepIndex != null && sdkState.stepIndex! >= 0) {
+    final stepNum = sdkState.stepIndex! + 1;
+    final total = sdkState.stepTotal;
+    parts.add(total != null && total > 0 ? 'Step $stepNum/$total' : 'Step $stepNum');
+  }
+  if (sdkState.loopIndex != null) {
+    final loopNum = sdkState.loopIndex! + 1;
+    final lTotal = sdkState.loopTotal;
+    if (lTotal != null && lTotal > 1) {
+      parts.add('Lap $loopNum/$lTotal');
+    } else if (lTotal == null) {
+      parts.add('Lap $loopNum (∞)');
+    }
+  }
+  return parts.join(' · ');
+}
+
 /// Two cards only — Speed and Mission — not the earlier four-tile grid
 /// (mode and current map now live in the robot card's status badge / the
 /// map preview header instead of being repeated here).
@@ -1141,20 +1186,20 @@ class _StatRow extends StatelessWidget {
           child: _Stat(
             icon: Icons.flag_rounded,
             label: 'Mission Progress',
-            value: AnimatedSwitcher(
-              duration: AppMotion.fast,
+            value: Tooltip(
+              message: sdkState.activeNodeLabel ??
+                  sdkState.missionMessage ??
+                  sdkState.missionName ??
+                  '',
               child: Text(
-                sdkState.missionStatus == 'paused' &&
-                        sdkState.pauseReason == 'low_battery'
-                    ? 'PAUSED (CHARGING)'
-                    : (sdkState.missionStatus?.toUpperCase() ?? '—'),
-                key: ValueKey(
-                    '${sdkState.missionStatus}_${sdkState.pauseReason}'),
+                _formatMissionProgressText(sdkState),
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       color: sdkState.missionStatus == 'paused' &&
                               sdkState.pauseReason == 'low_battery'
                           ? AppColors.warning
-                          : null,
+                          : (sdkState.missionStatus == 'failed'
+                              ? AppColors.danger
+                              : null),
                     ),
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1168,9 +1213,10 @@ class _StatRow extends StatelessWidget {
 
 void _showLocalizationActionSheet(BuildContext context,
     {required SdkApiService api}) {
+  final sheetColors = AppColors.of(context);
   showModalBottomSheet<void>(
     context: context,
-    backgroundColor: AppColors.surface,
+    backgroundColor: sheetColors.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
@@ -1189,15 +1235,15 @@ void _showLocalizationActionSheet(BuildContext context,
                   height: 4,
                   margin: const EdgeInsets.only(bottom: AppSpacing.md),
                   decoration: BoxDecoration(
-                    color: AppColors.border,
+                    color: sheetColors.border,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
               ),
               Row(
                 children: [
-                  const Icon(Icons.my_location_rounded,
-                      color: AppColors.primary, size: 20),
+                  Icon(Icons.my_location_rounded,
+                      color: sheetColors.primary, size: 20),
                   const SizedBox(width: 8),
                   Text(
                     'Robot Localization',
@@ -1209,9 +1255,9 @@ void _showLocalizationActionSheet(BuildContext context,
                 ],
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Seed or reset AMCL belief of the robot position:',
-                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                style: TextStyle(fontSize: 12, color: sheetColors.textSecondary),
               ),
               const SizedBox(height: AppSpacing.md),
               ListTile(
@@ -1220,17 +1266,17 @@ void _showLocalizationActionSheet(BuildContext context,
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.12),
+                    color: sheetColors.accent.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.ev_station_rounded,
-                      color: AppColors.accent, size: 22),
+                  child: Icon(Icons.ev_station_rounded,
+                      color: sheetColors.accent, size: 22),
                 ),
                 title: const Text('Robot at Dock',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text(
+                subtitle: Text(
                     'Seed AMCL pose from known docking station coordinates',
-                    style: TextStyle(fontSize: 12)),
+                    style: TextStyle(fontSize: 12, color: sheetColors.textSecondary)),
                 onTap: () async {
                   Navigator.of(sheetContext).pop();
                   final messenger = ScaffoldMessenger.of(context);
@@ -1256,17 +1302,17 @@ void _showLocalizationActionSheet(BuildContext context,
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.12),
+                    color: sheetColors.primary.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.pin_drop_rounded,
-                      color: AppColors.primary, size: 22),
+                  child: Icon(Icons.pin_drop_rounded,
+                      color: sheetColors.primary, size: 22),
                 ),
                 title: const Text('Set 2D Pose on Map',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text(
+                subtitle: Text(
                     'Tap & drag robot heading directly on the interactive map',
-                    style: TextStyle(fontSize: 12)),
+                    style: TextStyle(fontSize: 12, color: sheetColors.textSecondary)),
                 onTap: () {
                   Navigator.of(sheetContext).pop();
                   Navigator.of(context).push(
@@ -1284,37 +1330,53 @@ void _showLocalizationActionSheet(BuildContext context,
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: AppColors.accent.withValues(alpha: 0.12),
+                    color: sheetColors.accent.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.sync_rounded,
-                      color: AppColors.accent, size: 22),
+                  child: Icon(Icons.sync_rounded,
+                      color: sheetColors.accent, size: 22),
                 ),
                 title: const Text('Auto-Relocalize (360° Spin)',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text(
+                subtitle: Text(
                     'Autonomous in-place rotation to disperse and converge particles',
-                    style: TextStyle(fontSize: 12)),
+                    style: TextStyle(fontSize: 12, color: sheetColors.textSecondary)),
                 onTap: () async {
                   Navigator.of(sheetContext).pop();
                   final messenger = ScaffoldMessenger.of(context);
                   messenger.showSnackBar(
                     const SnackBar(
-                      content: Text(
-                          'Starting autonomous 360° relocalization spin…'),
-                      duration: Duration(seconds: 4),
+                      content: Row(
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text('Searching position: Performing autonomous relocalization scan…'),
+                          ),
+                        ],
+                      ),
+                      duration: Duration(seconds: 50),
                     ),
                   );
                   try {
-                    final res = await api.recoverRelocalization();
+                    final res = await api.recoverRelocalization(maxTries: 3, timeoutSec: 50.0);
+                    messenger.hideCurrentSnackBar();
                     final converged = res['converged'] == true;
+                    final elapsed = res['elapsed_sec'] ?? '';
+                    final tries = res['tries'] ?? 1;
                     messenger.showSnackBar(SnackBar(
                       content: Text(converged
-                          ? 'Relocalized successfully! AMCL particles converged.'
-                          : '360° spin finished. Check robot pose on map.'),
-                      backgroundColor: converged ? AppColors.success : null,
+                          ? 'Relocalized successfully in ${elapsed}s ($tries scan cycle${tries == 1 ? "" : "s"})! AMCL converged.'
+                          : 'Relocalization timed out after $tries scans. Check robot surroundings.'),
+                      backgroundColor: converged ? AppColors.success : AppColors.warning,
+                      duration: const Duration(seconds: 6),
                     ));
                   } catch (e) {
+                    messenger.hideCurrentSnackBar();
                     messenger.showSnackBar(SnackBar(
                         content: Text('Auto-relocalization failed: $e')));
                   }
@@ -1327,30 +1389,54 @@ void _showLocalizationActionSheet(BuildContext context,
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: AppColors.warning.withValues(alpha: 0.12),
+                    color: sheetColors.warning.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.radar_rounded,
-                      color: AppColors.warning, size: 22),
+                  child: Icon(Icons.radar_rounded,
+                      color: sheetColors.warning, size: 22),
                 ),
-                title: const Text('Global Relocalization',
+                title: const Text('Global Search & Auto-Scan',
                     style: TextStyle(fontWeight: FontWeight.w600)),
-                subtitle: const Text(
-                    'Disperse particles across entire map; drive to converge',
-                    style: TextStyle(fontSize: 12)),
+                subtitle: Text(
+                    'Disperse particles across entire map and rotate automatically to identify position',
+                    style: TextStyle(fontSize: 12, color: sheetColors.textSecondary)),
                 onTap: () async {
                   Navigator.of(sheetContext).pop();
                   final messenger = ScaffoldMessenger.of(context);
                   messenger.showSnackBar(
                     const SnackBar(
-                      content: Text(
-                          'Global relocalization initiated. Jog robot to let particles converge.'),
-                      duration: Duration(seconds: 4),
+                      content: Row(
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          ),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                                'Searching position: Dispersing AMCL & performing autonomous scan…'),
+                          ),
+                        ],
+                      ),
+                      duration: Duration(seconds: 50),
                     ),
                   );
                   try {
-                    await api.reinitializeGlobalLocalization();
+                    final res = await api.reinitializeGlobalLocalization(spin: true, maxTries: 3, timeoutSec: 50.0);
+                    messenger.hideCurrentSnackBar();
+                    final converged = res['converged'] == true;
+                    final elapsed = res['elapsed_sec'] ?? '';
+                    final tries = res['tries'] ?? 1;
+                    messenger.showSnackBar(SnackBar(
+                      content: Text(converged
+                          ? 'Position identified! Relocalized in ${elapsed}s ($tries scan cycle${tries == 1 ? "" : "s"}). AMCL converged.'
+                          : 'Relocalization timed out after $tries scans. Check robot surroundings.'),
+                      backgroundColor: converged ? AppColors.success : AppColors.warning,
+                      duration: const Duration(seconds: 6),
+                    ));
                   } catch (e) {
+                    messenger.hideCurrentSnackBar();
                     messenger.showSnackBar(SnackBar(
                         content: Text('Relocalization request error: $e')));
                   }
@@ -1382,6 +1468,7 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final body = Padding(
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
@@ -1391,15 +1478,15 @@ class _Stat extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Icon(icon, size: 18, color: AppColors.primary),
+              Icon(icon, size: 18, color: colors.primary),
               if (trailing != null) trailing!,
             ],
           ),
           const SizedBox(height: AppSpacing.xs),
           value,
           Text(label,
-              style: const TextStyle(
-                  color: AppColors.textSecondary, fontSize: 12)),
+              style: TextStyle(
+                  color: colors.textSecondary, fontSize: 12)),
         ],
       ),
     );
@@ -1426,6 +1513,7 @@ class _StatGridDesktop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final fleet = context.watch<FleetProvider>();
 
     if (fleet.isFleetMode) {
@@ -1523,18 +1611,23 @@ class _StatGridDesktop extends StatelessWidget {
               child: _Stat(
                 icon: Icons.flag_rounded,
                 label: 'Mission Status',
-                value: Text(
-                  sdkState.missionStatus == 'paused' &&
-                          sdkState.pauseReason == 'low_battery'
-                      ? 'PAUSED (CHARGING)'
-                      : (sdkState.missionStatus?.toUpperCase() ?? 'IDLE'),
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: sdkState.missionStatus == 'paused' &&
-                                sdkState.pauseReason == 'low_battery'
-                            ? AppColors.warning
-                            : null,
-                      ),
-                  overflow: TextOverflow.ellipsis,
+                value: Tooltip(
+                  message: sdkState.activeNodeLabel ??
+                      sdkState.missionMessage ??
+                      sdkState.missionName ??
+                      '',
+                  child: Text(
+                    _formatMissionProgressText(sdkState),
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          color: sdkState.missionStatus == 'paused' &&
+                                  sdkState.pauseReason == 'low_battery'
+                              ? AppColors.warning
+                              : (sdkState.missionStatus == 'failed'
+                                  ? AppColors.danger
+                                  : null),
+                        ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
             ),
@@ -1547,8 +1640,8 @@ class _StatGridDesktop extends StatelessWidget {
               child: _Stat(
                 icon: Icons.my_location_rounded,
                 label: 'AMCL Localization',
-                trailing: const Icon(Icons.touch_app_rounded,
-                    size: 14, color: AppColors.textTertiary),
+                trailing: Icon(Icons.touch_app_rounded,
+                    size: 14, color: colors.textTertiary),
                 onTap: () {
                   final ip = context.read<ConnectionProvider>().robot?.ip;
                   if (ip != null) {
@@ -1573,7 +1666,7 @@ class _StatGridDesktop extends StatelessWidget {
                           color: !telemetry.localized
                               ? (sdkState.mode == 'navigation'
                                   ? AppColors.danger
-                                  : AppColors.textTertiary)
+                                  : colors.textTertiary)
                               : (telemetry.localizationHealth == 'degraded'
                                   ? AppColors.warning
                                   : AppColors.success),
@@ -1581,8 +1674,8 @@ class _StatGridDesktop extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const Icon(Icons.arrow_forward_ios_rounded,
-                        size: 11, color: AppColors.textTertiary),
+                    Icon(Icons.arrow_forward_ios_rounded,
+                        size: 11, color: colors.textTertiary),
                   ],
                 ),
               ),
@@ -1637,10 +1730,13 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
   void initState() {
     super.initState();
     DockPoseController.instance.addListener(_onDockPoseChanged);
+    RoadNetworkController.instance.addListener(_onDockPoseChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadDockPose();
       DockPoseController.instance.refresh(SdkApiService(widget.robotIp));
       ZonesController.instance
+          .refresh(SdkApiService(widget.robotIp), map: widget.mapName);
+      RoadNetworkController.instance
           .refresh(SdkApiService(widget.robotIp), map: widget.mapName);
     });
   }
@@ -1652,6 +1748,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
   @override
   void dispose() {
     DockPoseController.instance.removeListener(_onDockPoseChanged);
+    RoadNetworkController.instance.removeListener(_onDockPoseChanged);
     super.dispose();
   }
 
@@ -1782,7 +1879,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                   child: Container(
                     height: widget.height,
                     width: double.infinity,
-                    color: AppColors.surfaceSunken,
+                    color: AppColors.of(context).surfaceSunken,
                     child: isStoppingMapping
                         ? Center(
                             child: Padding(
@@ -1807,12 +1904,12 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                         ),
                                   ),
                                   const SizedBox(height: 4),
-                                  const Text(
+                                  Text(
                                     'Shutting down SLAM on robot. This takes a few seconds.',
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                         fontSize: 12,
-                                        color: AppColors.textSecondary),
+                                        color: AppColors.of(context).textSecondary),
                                   ),
                                 ],
                               ),
@@ -1828,7 +1925,8 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                   builder: (context, visibleLayers, _) =>
                                       OccupancyGridView(
                                     ros2: widget.ros2,
-                                    interactive: widget.interactive && _enableInteractions,
+                                        mapName: widget.mapName,
+                                        interactive: widget.interactive && _enableInteractions,
                                     isMapping: isCurrentlyMapping,
                                     showDock: visibleLayers
                                         .contains(MapLayer.dock),
@@ -1849,6 +1947,11 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                         ? ZonesController.instance.value
                                         : const [],
                                     showZones: visibleLayers.contains(MapLayer.zones),
+                                    roadNetwork: visibleLayers.contains(MapLayer.roadNetwork)
+                                        ? RoadNetworkController.instance.value
+                                        : null,
+                                    showRoadNetwork:
+                                        visibleLayers.contains(MapLayer.roadNetwork),
                                     showLocalizationBadge: false,
 
                                     onMapLoaded: (_) {
@@ -1922,6 +2025,7 @@ class _NoActiveMapPrompt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -1934,21 +2038,21 @@ class _NoActiveMapPrompt extends StatelessWidget {
             Icon(
               Icons.map_outlined,
               size: 36,
-              color: AppColors.textSecondary.withValues(alpha: 0.5),
+              color: colors.textSecondary.withValues(alpha: 0.5),
             ),
             const SizedBox(height: AppSpacing.sm),
-            const Text(
+            Text(
               'No active map',
               style: TextStyle(
                 fontWeight: FontWeight.w600,
-                color: AppColors.textSecondary,
+                color: colors.textSecondary,
               ),
             ),
             const SizedBox(height: AppSpacing.xs),
-            const Text(
+            Text(
               'Activate a saved map or create a new one to start navigating.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              style: TextStyle(fontSize: 12, color: colors.textSecondary),
             ),
             const SizedBox(height: AppSpacing.md),
             Wrap(
@@ -1992,9 +2096,10 @@ class _LowBatteryBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Container(
       decoration: BoxDecoration(
-        gradient: AppColors.warningGradient,
+        gradient: colors.warningGradient,
         borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: AppColors.danger.withValues(alpha: 0.18)),
       ),
@@ -2011,7 +2116,7 @@ class _LowBatteryBanner extends StatelessWidget {
                   const Text('Low Battery',
                       style: TextStyle(fontWeight: FontWeight.w600)),
                   Text('${percentage.round()}% remaining — dock soon',
-                      style: const TextStyle(color: AppColors.textSecondary)),
+                      style: TextStyle(color: colors.textSecondary)),
                 ],
               ),
             ),
@@ -2063,6 +2168,7 @@ class _AlertsCardState extends State<_AlertsCard> {
   Widget build(BuildContext context) {
     AlertsController.instance.ensureStarted(widget.robotIp);
     final connected = AlertsController.instance.isConnected;
+    final colors = AppColors.of(context);
     final alerts = AlertsController.instance.events
         .where((e) => e.severity != SdkEventSeverity.info)
         .toList();
@@ -2212,7 +2318,7 @@ class _AppBarBatteryWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pct = telemetry.batteryPercentage;
-    final isCharging = telemetry.chargeStatus == ChargeStatus.charging;
+    final isCharging = telemetry.isDockedOrCharging;
     final isLow = pct != null && pct < 20;
 
     final Color statusColor = isCharging

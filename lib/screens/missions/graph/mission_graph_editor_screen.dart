@@ -52,6 +52,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   GraphEdge? _selectedEdge;
   String? _activeNodeId;
   String? _missionState; // idle, running, waiting_for_user, paused, completed, failed
+  int? _stepIndex;
+  int? _stepTotal;
+  int? _loopIndex;
+  int? _loopTotal;
+  String? _activeNodeLabel;
+  String? _missionMessage;
   String? _currentMap;
   List<String> _availableMaps = [];
   List<Map<String, dynamic>> _availableMissions = [];
@@ -59,6 +65,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   bool _running = false;
   bool _isModalShowing = false;
   Map<String, dynamic>? _activeRobotInteraction;
+  bool _submittingChoice = false;
 
   Timer? _statusPoller;
 
@@ -76,6 +83,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     final ip = context.read<ConnectionProvider>().robot?.ip;
     return ip == null ? null : SdkApiService(ip);
   }
+
+  AppColorsTheme get colors => AppColors.of(context);
 
   void _setLandscapeOrientation() {
     SystemChrome.setPreferredOrientations([
@@ -207,6 +216,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             _missionState = state;
             _activeNodeId = activeNode;
             _running = isMissionActive;
+            _stepIndex = (status['step_index'] as num?)?.toInt();
+            _stepTotal = (status['step_total'] as num?)?.toInt() ??
+                (status['step_count'] as num?)?.toInt();
+            _loopIndex = (status['loop_index'] as num?)?.toInt();
+            _loopTotal = (status['loop_total'] as num?)?.toInt();
+            _activeNodeLabel = status['active_node_label']?.toString();
+            _missionMessage = status['message']?.toString();
           });
 
           // Adapt polling speed dynamically: fast while running, relaxed while idle
@@ -411,13 +427,14 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
-          icon: const Icon(Icons.warning_amber_rounded, color: AppColors.warning, size: 36),
-          title: const Text('Mission is Running'),
-          content: const Text('Cannot delete this mission while it is actively executing. Please abort or cancel first.'),
+          backgroundColor: colors.surface,
+          icon: Icon(Icons.warning_amber_rounded, color: colors.warning, size: 36),
+          title: Text('Mission is Running', style: TextStyle(color: colors.textPrimary)),
+          content: Text('Cannot delete this mission while it is actively executing. Please abort or cancel first.', style: TextStyle(color: colors.textSecondary)),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('OK'),
+              child: Text('OK', style: TextStyle(color: colors.textPrimary)),
             ),
           ],
         ),
@@ -428,18 +445,20 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.delete_outline_rounded, color: AppColors.danger, size: 36),
-        title: const Text('Delete Mission?'),
+        backgroundColor: colors.surface,
+        icon: Icon(Icons.delete_outline_rounded, color: colors.danger, size: 36),
+        title: Text('Delete Mission?', style: TextStyle(color: colors.textPrimary)),
         content: Text(
           'Are you sure you want to permanently delete "${_graph.name}"?\n\nThis will remove the entire visual node graph and all configured nodes.',
+          style: TextStyle(color: colors.textSecondary),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+            child: Text('Cancel', style: TextStyle(color: colors.textSecondary)),
           ),
           FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
+            style: FilledButton.styleFrom(backgroundColor: colors.danger),
             icon: const Icon(Icons.delete_forever_rounded, size: 18),
             label: const Text('Delete Mission'),
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -462,7 +481,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to delete mission: $e'), backgroundColor: AppColors.danger),
+          SnackBar(content: Text('Failed to delete mission: $e'), backgroundColor: colors.danger),
         );
       }
     }
@@ -540,11 +559,11 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1B202C),
+        backgroundColor: colors.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: errors.isNotEmpty ? AppColors.danger : AppColors.warning,
+            color: errors.isNotEmpty ? colors.danger : colors.warning,
             width: 1.5,
           ),
         ),
@@ -552,13 +571,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           children: [
             Icon(
               errors.isNotEmpty ? Icons.error_outline : Icons.warning_amber_rounded,
-              color: errors.isNotEmpty ? AppColors.danger : AppColors.warning,
+              color: errors.isNotEmpty ? colors.danger : colors.warning,
               size: 24,
             ),
             const SizedBox(width: 10),
             Text(
               errors.isNotEmpty ? 'Validation Errors' : 'Validation Warnings',
-              style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
+              style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
             ),
           ],
         ),
@@ -569,9 +588,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (errors.isNotEmpty) ...[
-                const Text(
+                Text(
                   'The following critical issues must be resolved before running:',
-                  style: TextStyle(color: AppColors.danger, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: colors.danger, fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 for (final err in errors)
@@ -580,9 +599,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('• ', style: TextStyle(color: AppColors.danger, fontWeight: FontWeight.bold)),
+                        Text('• ', style: TextStyle(color: colors.danger, fontWeight: FontWeight.bold)),
                         Expanded(
-                          child: Text(err, style: const TextStyle(color: Color(0xFFCFD8DC), fontSize: 12.5)),
+                          child: Text(err, style: TextStyle(color: colors.textPrimary, fontSize: 12.5)),
                         ),
                       ],
                     ),
@@ -595,7 +614,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                       ? 'The mission planner detected potential warnings. You can safely ignore these warnings if this behavior is intentional (e.g. mutually exclusive buttons or choices):'
                       : 'Additional warnings:',
                   style: TextStyle(
-                    color: errors.isEmpty ? AppColors.warning : AppColors.textSecondary,
+                    color: errors.isEmpty ? colors.warning : colors.textSecondary,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -607,9 +626,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('• ', style: TextStyle(color: AppColors.warning, fontWeight: FontWeight.bold)),
+                        Text('• ', style: TextStyle(color: colors.warning, fontWeight: FontWeight.bold)),
                         Expanded(
-                          child: Text(warn, style: const TextStyle(color: Color(0xFFCFD8DC), fontSize: 12.5)),
+                          child: Text(warn, style: TextStyle(color: colors.textPrimary, fontSize: 12.5)),
                         ),
                       ],
                     ),
@@ -623,13 +642,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             onPressed: () => Navigator.of(ctx).pop(false),
             child: Text(
               canProceed ? 'Cancel' : 'OK',
-              style: const TextStyle(color: AppColors.textSecondary),
+              style: TextStyle(color: colors.textSecondary),
             ),
           ),
           if (canProceed && errors.isEmpty)
             FilledButton.icon(
               style: FilledButton.styleFrom(
-                backgroundColor: AppColors.warning,
+                backgroundColor: colors.warning,
                 foregroundColor: Colors.black,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               ),
@@ -816,7 +835,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         defaultParams = {'text': 'NavPro Mini has arrived at your station.', 'wait_completion': true};
         break;
       case 'call_api':
-        defaultLabel = 'Send Web Notice';
+        defaultLabel = 'REST API';
         defaultParams = {
           'method': 'POST',
           'url': 'https://api.example.com/log',
@@ -827,7 +846,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         };
         break;
       case 'call_service':
-        defaultLabel = 'Trigger Robot Tool';
+        defaultLabel = 'Call ROS Service';
         defaultParams = {
           'service_name': '/set_mode',
           'service_type': 'std_srvs/srv/SetBool',
@@ -836,7 +855,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         };
         break;
       case 'call_action':
-        defaultLabel = 'Run Background Task';
+        defaultLabel = 'Send ROS Action';
         defaultParams = {
           'action_name': '/navigate_to_pose',
           'action_type': 'nav2_msgs/action/NavigateToPose',
@@ -845,7 +864,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         };
         break;
       case 'publish_topic':
-        defaultLabel = 'Broadcast Signal';
+        defaultLabel = 'Publish ROS Topic';
         defaultParams = {
           'topic_name': '/cmd_vel',
           'message_type': 'geometry_msgs/msg/Twist',
@@ -904,12 +923,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           Container(
             padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
-              color: (isBrowser ? const Color(0xFF0D9488) : AppColors.primary).withValues(alpha: 0.12),
+              color: (isBrowser ? (colors.isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488)) : colors.primary).withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(8),
             ),
             child: Icon(
               isBrowser ? Icons.language_rounded : Icons.tablet_mac_rounded,
-              color: isBrowser ? const Color(0xFF0D9488) : AppColors.primary,
+              color: isBrowser ? (colors.isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488)) : colors.primary,
               size: 18,
             ),
           ),
@@ -921,7 +940,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 Text(
                   isBrowser ? 'Active on Robot Screen (Browser): $title' : 'Active on Robot Screen ($subtype): $title',
                   style: TextStyle(
-                    color: isBrowser ? const Color(0xFF0F766E) : AppColors.textPrimary,
+                    color: isBrowser ? (colors.isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E)) : colors.textPrimary,
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
                   ),
@@ -930,7 +949,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   isBrowser
                       ? 'Embedded browser is open on the robot touchscreen. Mission will automatically resume once closed on the robot.'
                       : 'Awaiting physical interaction from on-site user on the robot screen terminal.',
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
+                  style: TextStyle(color: colors.textSecondary, fontSize: 11),
                 ),
               ],
             ),
@@ -956,16 +975,80 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 }
               },
             )
-          else
+          else ...[
+            if (subtype == 'choice' || subtype == 'choices' || subtype == 'ui_choice') ...[
+              Builder(builder: (context) {
+                final rawOpts = _activeRobotInteraction?['options'] ??
+                    _activeRobotInteraction?['choices'] ??
+                    _activeRobotInteraction?['buttons'] ??
+                    (_activeRobotInteraction?['params'] as Map?)?['options'] ??
+                    (_activeRobotInteraction?['params'] as Map?)?['choices'] ??
+                    ['Yes', 'No'];
+                final choiceList = (rawOpts is List ? rawOpts : ['Yes', 'No']).map((e) => e.toString()).toList();
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final choice in choiceList) ...[
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          backgroundColor: (choice.toLowerCase() == 'no' || choice.toLowerCase() == 'cancel')
+                              ? colors.danger
+                              : colors.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                        onPressed: _submittingChoice
+                            ? null
+                            : () async {
+                                final api = _api;
+                                final inter = _activeRobotInteraction;
+                                if (api != null && inter != null) {
+                                  final id = inter['interaction_id']?.toString() ?? inter['node_id']?.toString() ?? '';
+                                  if (id.isNotEmpty) {
+                                    if (mounted) {
+                                      setState(() => _submittingChoice = true);
+                                    }
+                                    try {
+                                      await api.submitUiResponse(id, action: choice, selected: choice);
+                                    } catch (_) {}
+                                    if (mounted) {
+                                      setState(() {
+                                        _submittingChoice = false;
+                                        _activeRobotInteraction = null;
+                                      });
+                                    }
+                                    _startExecutionPolling(fast: true);
+                                  }
+                                }
+                              },
+                        child: _submittingChoice
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : Text(
+                                choice,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                              ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                );
+              }),
+            ],
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, 32),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                side: const BorderSide(color: AppColors.primary),
-                foregroundColor: AppColors.primary,
+                side: BorderSide(color: colors.primary),
+                foregroundColor: colors.primary,
               ),
               icon: const Icon(Icons.open_in_new, size: 14),
-              label: const Text('Respond on Desktop', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              label: const Text('Open Modal', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               onPressed: () async {
                 final api = _api;
                 final inter = _activeRobotInteraction;
@@ -974,6 +1057,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 }
               },
             ),
+          ],
         ],
       ),
     );
@@ -1002,7 +1086,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         }
       }
     }
-    return (Icons.account_tree_outlined, AppColors.primary);
+    return (Icons.account_tree_outlined, colors.primary);
   }
 
   void _openNodeLibraryModal() {
@@ -1010,7 +1094,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.surface,
+      backgroundColor: colors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.cardRadius)),
       ),
@@ -1034,7 +1118,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.surface,
+      backgroundColor: colors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.cardRadius)),
       ),
@@ -1057,7 +1141,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppColors.surface,
+      backgroundColor: colors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.cardRadius)),
       ),
@@ -1071,8 +1155,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   children: [
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      decoration: const BoxDecoration(
-                        border: Border(bottom: BorderSide(color: AppColors.border)),
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: colors.border)),
                       ),
                       child: Row(
                         children: [
@@ -1080,7 +1164,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                             width: 36,
                             height: 4,
                             decoration: BoxDecoration(
-                              color: AppColors.border,
+                              color: colors.border,
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
@@ -1111,6 +1195,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                         },
                         availableMissions: _availableMissions,
                         api: _api,
+                        ros2: context.read<ConnectionProvider>().ros2,
                       ),
                     ),
                   ],
@@ -1130,12 +1215,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       left: 12,
       right: 12,
       child: Card(
-        color: AppColors.surface,
+        color: colors.surface,
         elevation: 6,
-        shadowColor: AppColors.shadowTint.withValues(alpha: 0.18),
+        shadowColor: colors.shadowTint.withValues(alpha: 0.18),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: AppColors.primary, width: 1.5),
+          side: BorderSide(color: colors.primary, width: 1.5),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1160,13 +1245,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     children: [
                       Text(
                         node.label.isNotEmpty ? node.label : node.id,
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.textPrimary),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: colors.textPrimary),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      const Text(
+                      Text(
                         'Tap to configure properties',
-                        style: TextStyle(fontSize: 10.5, color: AppColors.primary, fontWeight: FontWeight.w500),
+                        style: TextStyle(fontSize: 10.5, color: colors.primary, fontWeight: FontWeight.w500),
                       ),
                     ],
                   ),
@@ -1183,7 +1268,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               ),
               const SizedBox(width: 2),
               IconButton(
-                icon: const Icon(Icons.rotate_right_rounded, size: 19, color: AppColors.textSecondary),
+                icon: Icon(Icons.rotate_right_rounded, size: 19, color: colors.textSecondary),
                 tooltip: 'Rotate 90°',
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
@@ -1197,7 +1282,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               ),
               if (node.type != 'start')
                 IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded, size: 19, color: AppColors.danger),
+                  icon: Icon(Icons.delete_outline_rounded, size: 19, color: colors.danger),
                   tooltip: 'Delete Node',
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,
@@ -1205,7 +1290,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   onPressed: () => _deleteNode(node),
                 ),
               IconButton(
-                icon: const Icon(Icons.close_rounded, size: 18, color: AppColors.textSecondary),
+                icon: Icon(Icons.close_rounded, size: 18, color: colors.textSecondary),
                 tooltip: 'Deselect',
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
@@ -1225,15 +1310,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       context: context,
       builder: (ctx) {
         return AlertDialog(
-          backgroundColor: AppColors.surface,
+          backgroundColor: colors.surface,
           title: const Text('Rename Mission', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           content: TextField(
             controller: _nameController,
             autofocus: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               hintText: 'Mission Name',
               filled: true,
-              fillColor: AppColors.surfaceSunken,
+              fillColor: colors.surfaceSunken,
             ),
             onSubmitted: (val) {
               setState(() {
@@ -1281,20 +1366,20 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       context: context,
       builder: (ctx) {
         return AlertDialog(
-          backgroundColor: AppColors.surface,
+          backgroundColor: colors.surface,
           title: Row(
-            children: const [
-              Icon(Icons.map_outlined, color: AppColors.primary, size: 20),
-              SizedBox(width: 8),
-              Text('Select Mission Map', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            children: [
+              Icon(Icons.map_outlined, color: colors.primary, size: 20),
+              const SizedBox(width: 8),
+              Text('Select Mission Map', style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
             ],
           ),
           content: SizedBox(
             width: double.maxFinite,
             child: mapList.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('No maps available.', style: TextStyle(color: AppColors.textSecondary)),
+                ? Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text('No maps available.', style: TextStyle(color: colors.textSecondary)),
                   )
                 : ListView.builder(
                     shrinkWrap: true,
@@ -1305,9 +1390,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                       return ListTile(
                         leading: Icon(
                           isSelected ? Icons.radio_button_checked : Icons.radio_button_off,
-                          color: isSelected ? AppColors.primary : AppColors.textSecondary,
+                          color: isSelected ? colors.primary : colors.textSecondary,
                         ),
-                        title: Text(m, style: TextStyle(fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
+                        title: Text(m, style: TextStyle(color: colors.textPrimary, fontWeight: isSelected ? FontWeight.bold : FontWeight.normal)),
                         onTap: () {
                           setState(() => _graph.map = m);
                           Navigator.of(ctx).pop();
@@ -1319,7 +1404,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Close'),
+              child: Text('Close', style: TextStyle(color: colors.textSecondary)),
             ),
           ],
         );
@@ -1341,7 +1426,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         }
       },
       child: Scaffold(
-        backgroundColor: AppColors.background,
+        backgroundColor: colors.background,
         appBar: _buildAppBar(isCompact: isCompact),
       body: Row(
         children: [
@@ -1428,11 +1513,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                             },
                           ),
                         ),
-                        // Floating Bottom-Right AI Assistant Widget
-                        Positioned(
-                          right: 16,
-                          bottom: 16,
-                          child: AiMissionAssistantWidget(
+                        // Floating Bottom-Right AI Assistant Widget (Desktop/Tablet only)
+                        if (!isCompact)
+                          Positioned(
+                            right: 16,
+                            bottom: 16,
+                            child: AiMissionAssistantWidget(
                             availableWaypoints: _getAvailableWaypointNames(),
                             existingGraph: _graph,
                             isCompact: isCompact,
@@ -1445,11 +1531,11 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                               });
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
-                                  backgroundColor: AppColors.surface,
+                                  backgroundColor: colors.surface,
                                   behavior: SnackBarBehavior.floating,
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
-                                    side: const BorderSide(color: AppColors.border, width: 1.2),
+                                    side: BorderSide(color: colors.border, width: 1.2),
                                   ),
                                   elevation: 6,
                                   content: Row(
@@ -1457,17 +1543,17 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                                       Container(
                                         padding: const EdgeInsets.all(6),
                                         decoration: BoxDecoration(
-                                          color: AppColors.primary.withValues(alpha: 0.1),
+                                          color: colors.primary.withValues(alpha: 0.1),
                                           borderRadius: BorderRadius.circular(8),
                                         ),
-                                        child: const Icon(Icons.auto_awesome, color: AppColors.primary, size: 18),
+                                        child: Icon(Icons.auto_awesome, color: colors.primary, size: 18),
                                       ),
                                       const SizedBox(width: 12),
                                       Expanded(
                                         child: Text(
                                           'Workflow generated: "${newGraph.name}" (${newGraph.nodes.length} nodes, ${newGraph.edges.length} edges).',
-                                          style: const TextStyle(
-                                            color: AppColors.textPrimary,
+                                          style: TextStyle(
+                                            color: colors.textPrimary,
                                             fontSize: 13,
                                             fontWeight: FontWeight.w600,
                                           ),
@@ -1494,12 +1580,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                                   height: 38,
                                   padding: const EdgeInsets.symmetric(horizontal: 12),
                                   decoration: BoxDecoration(
-                                    color: AppColors.surface,
+                                    color: colors.surface,
                                     borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: AppColors.primary.withValues(alpha: 0.45), width: 1.2),
+                                    border: Border.all(color: colors.primary.withValues(alpha: 0.45), width: 1.2),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: AppColors.shadowTint.withValues(alpha: 0.12),
+                                        color: colors.shadowTint.withValues(alpha: 0.12),
                                         blurRadius: 10,
                                         offset: const Offset(0, 3),
                                       ),
@@ -1507,13 +1593,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                                   ),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
-                                    children: const [
-                                      Icon(Icons.add_rounded, color: AppColors.primary, size: 18),
-                                      SizedBox(width: 4),
+                                    children: [
+                                      Icon(Icons.add_rounded, color: colors.primary, size: 18),
+                                      const SizedBox(width: 4),
                                       Text(
                                         'Add Node',
                                         style: TextStyle(
-                                          color: AppColors.primary,
+                                          color: colors.primary,
                                           fontWeight: FontWeight.bold,
                                           fontSize: 12,
                                         ),
@@ -1547,15 +1633,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     if (isCompact) {
       return AppBar(
         toolbarHeight: 40,
-        backgroundColor: AppColors.surface,
+        backgroundColor: colors.surface,
         elevation: 0,
         scrolledUnderElevation: 0.5,
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 1, color: AppColors.border),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, thickness: 1, color: colors.border),
         ),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
+          icon: Icon(Icons.arrow_back, color: colors.textPrimary),
           onPressed: () {
             _restoreAllOrientations();
             Navigator.of(context).pop();
@@ -1565,7 +1651,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.account_tree_outlined, color: AppColors.primary, size: 20),
+            Icon(Icons.account_tree_outlined, color: colors.primary, size: 20),
             const SizedBox(width: 6),
             Flexible(
               child: InkWell(
@@ -1579,8 +1665,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                       Flexible(
                         child: Text(
                           _graph.name.isNotEmpty ? _graph.name : 'Untitled',
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
+                          style: TextStyle(
+                            color: colors.textPrimary,
                             fontWeight: FontWeight.bold,
                             fontSize: 13.5,
                           ),
@@ -1588,7 +1674,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                         ),
                       ),
                       const SizedBox(width: 4),
-                      const Icon(Icons.edit_outlined, size: 12, color: AppColors.primary),
+                      Icon(Icons.edit_outlined, size: 12, color: colors.primary),
                     ],
                   ),
                 ),
@@ -1599,17 +1685,17 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: _running ? AppColors.primary.withValues(alpha: 0.12) : AppColors.success.withValues(alpha: 0.12),
+                  color: _running ? colors.primary.withValues(alpha: 0.12) : colors.success.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                    color: _running ? AppColors.primary : AppColors.success,
+                    color: _running ? colors.primary : colors.success,
                     width: 1.0,
                   ),
                 ),
                 child: Text(
                   _missionState!.toUpperCase(),
                   style: TextStyle(
-                    color: _running ? AppColors.primary : AppColors.success,
+                    color: _running ? colors.primary : colors.success,
                     fontSize: 9,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1620,18 +1706,18 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add_circle_outline_rounded, color: AppColors.primary),
+            icon: Icon(Icons.add_circle_outline_rounded, color: colors.primary),
             tooltip: 'Add Node',
             onPressed: _openNodeLibraryModal,
           ),
           IconButton(
             icon: _saving
-                ? const SizedBox(
+                ? SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                    child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
                   )
-                : const Icon(Icons.save_outlined, color: AppColors.textPrimary),
+                : Icon(Icons.save_outlined, color: colors.textPrimary),
             tooltip: 'Save Mission',
             onPressed: _saving ? null : _saveMission,
           ),
@@ -1640,7 +1726,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 32),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                backgroundColor: AppColors.danger,
+                backgroundColor: colors.danger,
                 foregroundColor: Colors.white,
               ),
               icon: const Icon(Icons.stop_rounded, size: 16),
@@ -1652,8 +1738,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               style: FilledButton.styleFrom(
                 minimumSize: const Size(0, 32),
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                backgroundColor: AppColors.primary,
-                foregroundColor: AppColors.textOnPrimary,
+                backgroundColor: colors.primary,
+                foregroundColor: colors.textOnPrimary,
               ),
               icon: const Icon(Icons.play_arrow_rounded, size: 16),
               label: const Text('Run', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
@@ -1661,9 +1747,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             ),
           const SizedBox(width: 2),
           PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: AppColors.textPrimary),
+            icon: Icon(Icons.more_vert, color: colors.textPrimary),
             tooltip: 'More actions',
-            color: AppColors.surface,
+            color: colors.surface,
             onSelected: (val) {
               switch (val) {
                 case 'map':
@@ -1686,7 +1772,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   final validation = _validateGraph();
                   if (validation.isValid) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Graph structure is valid!'), backgroundColor: AppColors.success),
+                      SnackBar(content: const Text('Graph structure is valid!'), backgroundColor: colors.success),
                     );
                   } else {
                     _showValidationDialog(
@@ -1709,7 +1795,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 value: 'map',
                 child: Row(
                   children: [
-                    const Icon(Icons.map_outlined, size: 18, color: AppColors.textSecondary),
+                    Icon(Icons.map_outlined, size: 18, color: colors.textSecondary),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -1721,23 +1807,23 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'auto_align',
                 child: Row(
                   children: [
-                    Icon(Icons.auto_fix_high_rounded, size: 18, color: AppColors.primary),
-                    SizedBox(width: 10),
-                    Text('Auto-Align Layout', style: TextStyle(fontSize: 13)),
+                    Icon(Icons.auto_fix_high_rounded, size: 18, color: colors.primary),
+                    const SizedBox(width: 10),
+                    const Text('Auto-Align Layout', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
-              const PopupMenuItem(
+              PopupMenuItem(
                 value: 'validate',
                 child: Row(
                   children: [
-                    Icon(Icons.verified_outlined, size: 18, color: AppColors.textSecondary),
-                    SizedBox(width: 10),
-                    Text('Validate Graph', style: TextStyle(fontSize: 13)),
+                    Icon(Icons.verified_outlined, size: 18, color: colors.textSecondary),
+                    const SizedBox(width: 10),
+                    const Text('Validate Graph', style: TextStyle(fontSize: 13)),
                   ],
                 ),
               ),
@@ -1752,13 +1838,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 ),
               ),
               if (widget.existingMission != null)
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'delete',
                   child: Row(
                     children: [
-                      Icon(Icons.delete_outline_rounded, size: 18, color: AppColors.danger),
-                      SizedBox(width: 10),
-                      Text('Delete Mission', style: TextStyle(fontSize: 13, color: AppColors.danger)),
+                      Icon(Icons.delete_outline_rounded, size: 18, color: colors.danger),
+                      const SizedBox(width: 10),
+                      Text('Delete Mission', style: TextStyle(fontSize: 13, color: colors.danger)),
                     ],
                   ),
                 ),
@@ -1771,15 +1857,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
 
     return AppBar(
       toolbarHeight: 46,
-      backgroundColor: AppColors.surface,
+      backgroundColor: colors.surface,
       elevation: 0,
       scrolledUnderElevation: 0.5,
-      bottom: const PreferredSize(
-        preferredSize: Size.fromHeight(1),
-        child: Divider(height: 1, thickness: 1, color: AppColors.border),
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Divider(height: 1, thickness: 1, color: colors.border),
       ),
       leading: IconButton(
-        icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
+        icon: Icon(Icons.arrow_back, color: colors.textPrimary),
         onPressed: () {
           _restoreAllOrientations();
           Navigator.of(context).pop();
@@ -1787,18 +1873,18 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       ),
       title: Row(
         children: [
-          const Icon(Icons.account_tree_outlined, color: AppColors.primary, size: 22),
+          Icon(Icons.account_tree_outlined, color: colors.primary, size: 22),
           const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
             decoration: BoxDecoration(
-              color: AppColors.primary.withValues(alpha: 0.1),
+              color: colors.primary.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: const Text(
+            child: Text(
               'Workflow Editor',
               style: TextStyle(
-                color: AppColors.primary,
+                color: colors.primary,
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
               ),
@@ -1826,9 +1912,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
-                        color: AppColors.surfaceElevated.withValues(alpha: 0.6),
+                        color: colors.surfaceElevated.withValues(alpha: 0.6),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
+                        border: Border.all(color: colors.border.withValues(alpha: 0.6)),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1837,8 +1923,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                             constraints: const BoxConstraints(maxWidth: 240),
                             child: Text(
                               _graph.name.isNotEmpty ? _graph.name : 'Untitled Mission',
-                              style: const TextStyle(
-                                color: AppColors.textPrimary,
+                              style: TextStyle(
+                                color: colors.textPrimary,
                                 fontWeight: FontWeight.bold,
                                 fontSize: 15,
                               ),
@@ -1846,10 +1932,10 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          const Icon(
+                          Icon(
                             Icons.edit_outlined,
                             size: 15,
-                            color: AppColors.primary,
+                            color: colors.primary,
                           ),
                         ],
                       ),
@@ -1865,28 +1951,28 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                       child: TextField(
                         controller: _nameController,
                         focusNode: _nameFocusNode,
-                        style: const TextStyle(
-                          color: AppColors.textPrimary,
+                        style: TextStyle(
+                          color: colors.textPrimary,
                           fontWeight: FontWeight.bold,
                           fontSize: 14,
                         ),
                         decoration: InputDecoration(
                           hintText: 'Mission Name',
-                          hintStyle: const TextStyle(color: AppColors.textTertiary),
+                          hintStyle: TextStyle(color: colors.textTertiary),
                           filled: true,
-                          fillColor: AppColors.surfaceSunken,
+                          fillColor: colors.surfaceSunken,
                           contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(6),
-                            borderSide: const BorderSide(color: AppColors.primary),
+                            borderSide: BorderSide(color: colors.primary),
                           ),
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(6),
-                            borderSide: const BorderSide(color: AppColors.primary),
+                            borderSide: BorderSide(color: colors.primary),
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(6),
-                            borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+                            borderSide: BorderSide(color: colors.primary, width: 1.5),
                           ),
                         ),
                         onSubmitted: (val) {
@@ -1900,7 +1986,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     ),
                     const SizedBox(width: 4),
                     IconButton(
-                      icon: const Icon(Icons.check_circle_rounded, color: AppColors.success, size: 22),
+                      icon: Icon(Icons.check_circle_rounded, color: colors.success, size: 22),
                       tooltip: 'Save Name',
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -1920,19 +2006,19 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             decoration: BoxDecoration(
-              color: AppColors.surfaceSunken,
+              color: colors.surfaceSunken,
               borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: colors.border),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.map_outlined, size: 15, color: AppColors.textSecondary),
+                Icon(Icons.map_outlined, size: 15, color: colors.textSecondary),
                 const SizedBox(width: 6),
-                const Text(
+                Text(
                   'Map:',
                   style: TextStyle(
-                    color: AppColors.textSecondary,
+                    color: colors.textSecondary,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                   ),
@@ -1955,9 +2041,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
 
                       return DropdownButton<String>(
                         value: selectedMap,
-                        dropdownColor: AppColors.surface,
-                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500),
-                        hint: const Text('Select Map', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                        dropdownColor: colors.surface,
+                        style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500),
+                        hint: Text('Select Map', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
                         items: [
                           for (final m in mapList)
                             DropdownMenuItem(value: m, child: Text(m)),
@@ -1979,38 +2065,77 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       actions: [
         // Execution Status Pill
         if (_missionState != null && _missionState != 'idle')
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: _running ? AppColors.primary.withValues(alpha: 0.1) : AppColors.success.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: _running ? AppColors.primary : AppColors.success,
-                width: 1.2,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_running)
-                  const SizedBox(
-                    width: 10,
-                    height: 10,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
-                  )
-                else
-                  const Icon(Icons.check_circle_outline, size: 14, color: AppColors.success),
-                const SizedBox(width: 8),
-                Text(
-                  _missionState!.toUpperCase(),
-                  style: TextStyle(
-                    color: _running ? AppColors.primary : AppColors.success,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
+          Tooltip(
+            message: _activeNodeLabel ?? _missionMessage ?? '',
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: _running
+                    ? colors.primary.withValues(alpha: 0.15)
+                    : (_missionState == 'failed'
+                        ? colors.danger.withValues(alpha: 0.15)
+                        : colors.success.withValues(alpha: 0.15)),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: _running
+                      ? colors.primary
+                      : (_missionState == 'failed'
+                          ? colors.danger
+                          : colors.success),
+                  width: 1.2,
                 ),
-              ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_running)
+                    SizedBox(
+                      width: 10,
+                      height: 10,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: colors.primary),
+                    )
+                  else if (_missionState == 'failed')
+                    Icon(Icons.error_outline_rounded,
+                        size: 14, color: colors.danger)
+                  else
+                    Icon(Icons.check_circle_outline,
+                        size: 14, color: colors.success),
+                  const SizedBox(width: 8),
+                  Text(
+                    () {
+                      final parts = <String>[_missionState!.toUpperCase()];
+                      if (_stepIndex != null && _stepIndex! >= 0) {
+                        final stepNum = _stepIndex! + 1;
+                        final total = _stepTotal;
+                        parts.add(total != null && total > 0
+                            ? 'Step $stepNum/$total'
+                            : 'Step $stepNum');
+                      }
+                      if (_loopIndex != null) {
+                        final loopNum = _loopIndex! + 1;
+                        final lTotal = _loopTotal;
+                        if (lTotal != null && lTotal > 1) {
+                          parts.add('Lap $loopNum/$lTotal');
+                        } else if (lTotal == null) {
+                          parts.add('Lap $loopNum (∞)');
+                        }
+                      }
+                      return parts.join(' · ');
+                    }(),
+                    style: TextStyle(
+                      color: _running
+                          ? colors.primary
+                          : (_missionState == 'failed'
+                              ? colors.danger
+                              : colors.success),
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
 
@@ -2020,8 +2145,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(0, 36),
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              foregroundColor: AppColors.danger,
-              side: BorderSide(color: AppColors.danger.withValues(alpha: 0.4)),
+              foregroundColor: colors.danger,
+              side: BorderSide(color: colors.danger.withValues(alpha: 0.4)),
             ),
             icon: const Icon(Icons.delete_outline_rounded, size: 18),
             label: const Text('Delete'),
@@ -2035,8 +2160,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 36),
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            foregroundColor: AppColors.textSecondary,
-            side: const BorderSide(color: AppColors.border),
+            foregroundColor: colors.textSecondary,
+            side: BorderSide(color: colors.border),
           ),
           icon: const Icon(Icons.verified_outlined, size: 18),
           label: const Text('Validate'),
@@ -2044,7 +2169,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             final validation = _validateGraph();
             if (validation.isValid) {
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Graph structure is valid!'), backgroundColor: AppColors.success),
+                SnackBar(content: const Text('Graph structure is valid!'), backgroundColor: colors.success),
               );
             } else {
               _showValidationDialog(
@@ -2062,10 +2187,10 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(0, 36),
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            foregroundColor: AppColors.textSecondary,
-            side: const BorderSide(color: AppColors.border),
+            foregroundColor: colors.textSecondary,
+            side: BorderSide(color: colors.border),
           ),
-          icon: const Icon(Icons.auto_fix_high_rounded, size: 17, color: AppColors.primary),
+          icon: Icon(Icons.auto_fix_high_rounded, size: 17, color: colors.primary),
           label: const Text('Auto-Align'),
           onPressed: () {
             setState(() {
@@ -2088,11 +2213,11 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           style: FilledButton.styleFrom(
             minimumSize: const Size(0, 36),
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            backgroundColor: AppColors.surfaceSunken,
-            foregroundColor: AppColors.textPrimary,
+            backgroundColor: colors.surfaceSunken,
+            foregroundColor: colors.textPrimary,
           ),
           icon: _saving
-              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary))
+              ? SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary))
               : const Icon(Icons.save_outlined, size: 18),
           label: const Text('Save'),
           onPressed: _saving ? null : _saveMission,
@@ -2105,7 +2230,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             style: FilledButton.styleFrom(
               minimumSize: const Size(0, 36),
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              backgroundColor: AppColors.danger,
+              backgroundColor: colors.danger,
               foregroundColor: Colors.white,
             ),
             icon: const Icon(Icons.stop_rounded, size: 18),
@@ -2117,8 +2242,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             style: FilledButton.styleFrom(
               minimumSize: const Size(0, 36),
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.textOnPrimary,
+              backgroundColor: colors.primary,
+              foregroundColor: colors.textOnPrimary,
             ),
             icon: const Icon(Icons.play_arrow_rounded, size: 18),
             label: const Text('Execute Graph'),
@@ -2187,8 +2312,8 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       'title': 'Screen, Voice & Signals',
       'items': [
         _PaletteItem('ui_notification', 'Show Notification', 'Show notice banner with OK button', Icons.notifications_active_rounded, Color(0xFF0284C7)),
-        _PaletteItem('ui_interaction', 'Ask for Information', 'Show form on screen to fill out', Icons.touch_app_rounded, AppColors.primary),
-        _PaletteItem('ui_choice', 'Ask Choice (Buttons)', 'Show tap buttons on robot screen', Icons.ads_click_rounded, AppColors.primary),
+        _PaletteItem('ui_interaction', 'Ask for Information', 'Show form on screen to fill out', Icons.touch_app_rounded, Color(0xFF2563EB)),
+        _PaletteItem('ui_choice', 'Ask Choice (Buttons)', 'Show tap buttons on robot screen', Icons.ads_click_rounded, Color(0xFF2563EB)),
         _PaletteItem('ui_media', 'Show Picture or Video', 'Display image/video on robot screen', Icons.smart_display_rounded, Color(0xFF0284C7)),
         _PaletteItem('ui_browser', 'Open Web Page (Browser)', 'Display interactive web page on robot screen', Icons.language_rounded, Color(0xFF0D9488)),
         _PaletteItem('ui_speech', 'Speak Aloud', 'Say message aloud via speakers', Icons.record_voice_over_rounded, Color(0xFF8B5CF6)),
@@ -2196,12 +2321,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       ],
     },
     {
-      'title': 'External Tools & Signals',
+      'title': 'REST API & ROS Integration',
       'items': [
-        _PaletteItem('call_api', 'Send Web Notice', 'Send alert/data to a website or app', Icons.http_rounded, Color(0xFF7C3AED)),
-        _PaletteItem('call_service', 'Trigger Robot Tool', 'Run internal robot function/tool', Icons.precision_manufacturing_rounded, Color(0xFF4F46E5)),
-        _PaletteItem('call_action', 'Run Background Task', 'Start long task and wait for it', Icons.settings_input_component_rounded, Color(0xFF4F46E5)),
-        _PaletteItem('publish_topic', 'Broadcast Signal', 'Send message to other robot parts', Icons.podcasts_rounded, Color(0xFF4F46E5)),
+        _PaletteItem('call_api', 'REST API', 'Send HTTP GET/POST/PUT/DELETE request to an API', Icons.http_rounded, Color(0xFF7C3AED)),
+        _PaletteItem('call_service', 'Call ROS Service', 'Call ROS 2 service with custom request', Icons.precision_manufacturing_rounded, Color(0xFF4F46E5)),
+        _PaletteItem('call_action', 'Send ROS Action', 'Send ROS 2 action goal and await result', Icons.settings_input_component_rounded, Color(0xFF4F46E5)),
+        _PaletteItem('publish_topic', 'Publish ROS Topic', 'Broadcast message to a ROS 2 topic', Icons.podcasts_rounded, Color(0xFF4F46E5)),
       ],
     },
   ];
@@ -2209,9 +2334,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   Widget _buildLeftSidebar() {
     return Container(
       width: 320,
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(right: BorderSide(color: AppColors.border, width: 1.0)),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(right: BorderSide(color: colors.border, width: 1.0)),
       ),
       child: _buildLeftSidebarContent(isModal: false),
     );
@@ -2225,16 +2350,16 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         if (isModal)
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: AppColors.border)),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: colors.border)),
             ),
             child: Row(
               children: [
-                const Icon(Icons.widgets_outlined, color: AppColors.primary, size: 20),
+                Icon(Icons.widgets_outlined, color: colors.primary, size: 20),
                 const SizedBox(width: 8),
-                const Text(
+                Text(
                   'Add Node & Variables',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppColors.textPrimary),
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: colors.textPrimary),
                 ),
                 const Spacer(),
                 IconButton(
@@ -2248,15 +2373,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         // Segmented Tab Switcher (Node Library vs Variables)
         Container(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-          decoration: const BoxDecoration(
-            border: Border(bottom: BorderSide(color: AppColors.border)),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: colors.border)),
           ),
           child: Container(
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
-              color: AppColors.surfaceSunken,
+              color: colors.surfaceSunken,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: colors.border),
             ),
             child: Row(
               children: [
@@ -2268,7 +2393,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       decoration: BoxDecoration(
-                        color: _leftTabIndex == 0 ? AppColors.surface : Colors.transparent,
+                        color: _leftTabIndex == 0 ? colors.surface : Colors.transparent,
                         borderRadius: BorderRadius.circular(8),
                         boxShadow: _leftTabIndex == 0
                             ? [
@@ -2286,13 +2411,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                           Icon(
                             Icons.widgets_outlined,
                             size: 16,
-                            color: _leftTabIndex == 0 ? AppColors.primary : AppColors.textSecondary,
+                            color: _leftTabIndex == 0 ? colors.primary : colors.textSecondary,
                           ),
                           const SizedBox(width: 6),
                           Text(
                             'Node Library',
                             style: TextStyle(
-                              color: _leftTabIndex == 0 ? AppColors.textPrimary : AppColors.textSecondary,
+                              color: _leftTabIndex == 0 ? colors.textPrimary : colors.textSecondary,
                               fontWeight: _leftTabIndex == 0 ? FontWeight.bold : FontWeight.w600,
                               fontSize: 12,
                             ),
@@ -2311,7 +2436,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       decoration: BoxDecoration(
-                        color: _leftTabIndex == 1 ? AppColors.surface : Colors.transparent,
+                        color: _leftTabIndex == 1 ? colors.surface : Colors.transparent,
                         borderRadius: BorderRadius.circular(8),
                         boxShadow: _leftTabIndex == 1
                             ? [
@@ -2329,13 +2454,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                           Icon(
                             Icons.data_object_rounded,
                             size: 16,
-                            color: _leftTabIndex == 1 ? const Color(0xFF9333EA) : AppColors.textSecondary,
+                            color: _leftTabIndex == 1 ? const Color(0xFF9333EA) : colors.textSecondary,
                           ),
                           const SizedBox(width: 6),
                           Text(
                             'Variables',
                             style: TextStyle(
-                              color: _leftTabIndex == 1 ? AppColors.textPrimary : AppColors.textSecondary,
+                              color: _leftTabIndex == 1 ? colors.textPrimary : colors.textSecondary,
                               fontWeight: _leftTabIndex == 1 ? FontWeight.bold : FontWeight.w600,
                               fontSize: 12,
                             ),
@@ -2345,14 +2470,16 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                             decoration: BoxDecoration(
                               color: _leftTabIndex == 1
-                                  ? const Color(0xFF9333EA).withValues(alpha: 0.15)
-                                  : AppColors.surfaceElevated,
+                                  ? (colors.isDark ? const Color(0xFFC084FC) : const Color(0xFF9333EA)).withValues(alpha: 0.15)
+                                  : colors.surfaceSunken,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
                               '${allVars.length}',
                               style: TextStyle(
-                                color: _leftTabIndex == 1 ? const Color(0xFF9333EA) : AppColors.textTertiary,
+                                color: _leftTabIndex == 1
+                                    ? (colors.isDark ? const Color(0xFFC084FC) : const Color(0xFF9333EA))
+                                    : colors.textTertiary,
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
                               ),
@@ -2401,15 +2528,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
           child: TextField(
             controller: _nodeSearchController,
-            style: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
+            style: TextStyle(color: colors.textPrimary, fontSize: 12),
             onChanged: (val) => setState(() => _nodeSearchQuery = val),
             decoration: InputDecoration(
               hintText: 'Search blocks...',
-              hintStyle: const TextStyle(color: AppColors.textTertiary, fontSize: 12),
-              prefixIcon: const Icon(Icons.search, size: 16, color: AppColors.textSecondary),
+              hintStyle: TextStyle(color: colors.textTertiary, fontSize: 12),
+              prefixIcon: Icon(Icons.search, size: 16, color: colors.textSecondary),
               suffixIcon: _nodeSearchQuery.isNotEmpty
                   ? IconButton(
-                      icon: const Icon(Icons.clear, size: 16, color: AppColors.textTertiary),
+                      icon: Icon(Icons.clear, size: 16, color: colors.textTertiary),
                       onPressed: () {
                         _nodeSearchController.clear();
                         setState(() => _nodeSearchQuery = '');
@@ -2417,19 +2544,19 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                     )
                   : null,
               filled: true,
-              fillColor: AppColors.surfaceSunken,
+              fillColor: colors.surfaceSunken,
               contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                borderSide: const BorderSide(color: AppColors.border),
+                borderSide: BorderSide(color: colors.border),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                borderSide: const BorderSide(color: AppColors.border),
+                borderSide: BorderSide(color: colors.border),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+                borderSide: BorderSide(color: colors.primary, width: 1.5),
               ),
             ),
           ),
@@ -2445,11 +2572,11 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.search_off_rounded, size: 36, color: AppColors.textTertiary),
+                            Icon(Icons.search_off_rounded, size: 36, color: colors.textTertiary),
                             const SizedBox(height: 8),
                             Text(
                               'No blocks matching "$query"',
-                              style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                              style: TextStyle(color: colors.textSecondary, fontSize: 12),
                             ),
                           ],
                         ),
@@ -2462,7 +2589,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                           padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
                           child: Text(
                             'SEARCH RESULTS (${filteredItems.length})',
-                            style: const TextStyle(color: AppColors.textTertiary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+                            style: TextStyle(color: colors.textTertiary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8),
                           ),
                         ),
                         for (final item in filteredItems) _buildPaletteCard(item, isModal: isModal),
@@ -2492,7 +2619,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           padding: const EdgeInsets.fromLTRB(6, 12, 6, 6),
           child: Text(
             title.toUpperCase(),
-            style: const TextStyle(color: AppColors.textTertiary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+            style: TextStyle(color: colors.textTertiary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.8),
           ),
         ),
         for (final item in items) _buildPaletteCard(item, isModal: isModal),
@@ -2505,9 +2632,9 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
       margin: const EdgeInsets.symmetric(vertical: 2.5),
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: colors.surfaceElevated,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
@@ -2524,12 +2651,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(item.title, style: const TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
-                Text(item.subtitle, style: const TextStyle(color: AppColors.textSecondary, fontSize: 10)),
+                Text(item.title, style: TextStyle(color: colors.textPrimary, fontSize: 12, fontWeight: FontWeight.w600)),
+                Text(item.subtitle, style: TextStyle(color: colors.textSecondary, fontSize: 10)),
               ],
             ),
           ),
-          const Icon(Icons.add_rounded, size: 18, color: AppColors.textTertiary),
+          Icon(Icons.add_rounded, size: 18, color: colors.textTertiary),
         ],
       ),
     );
@@ -2551,7 +2678,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         }
       },
       borderRadius: BorderRadius.circular(10),
-      hoverColor: AppColors.surfaceSunken,
+      hoverColor: colors.surfaceSunken,
       child: _buildPaletteCardContent(item),
     );
 
@@ -2571,7 +2698,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           width: 210,
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            color: colors.surface,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(color: item.color, width: 2),
             boxShadow: [
@@ -2601,12 +2728,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   children: [
                     Text(
                       item.title,
-                      style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.bold),
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
                       item.subtitle,
-                      style: const TextStyle(color: AppColors.textSecondary, fontSize: 10),
+                      style: TextStyle(color: colors.textSecondary, fontSize: 10),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
@@ -2658,15 +2785,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               Expanded(
                 child: TextField(
                   controller: _variableSearchController,
-                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 12),
+                  style: TextStyle(color: colors.textPrimary, fontSize: 12),
                   onChanged: (val) => setState(() => _variableSearchQuery = val),
                   decoration: InputDecoration(
                     hintText: 'Filter variables...',
-                    hintStyle: const TextStyle(color: AppColors.textTertiary, fontSize: 12),
-                    prefixIcon: const Icon(Icons.search, size: 16, color: AppColors.textSecondary),
+                    hintStyle: TextStyle(color: colors.textTertiary, fontSize: 12),
+                    prefixIcon: Icon(Icons.search, size: 16, color: colors.textSecondary),
                     suffixIcon: _variableSearchQuery.isNotEmpty
                         ? IconButton(
-                            icon: const Icon(Icons.clear, size: 16, color: AppColors.textTertiary),
+                            icon: Icon(Icons.clear, size: 16, color: colors.textTertiary),
                             onPressed: () {
                               _variableSearchController.clear();
                               setState(() => _variableSearchQuery = '');
@@ -2674,19 +2801,19 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                           )
                         : null,
                     filled: true,
-                    fillColor: AppColors.surfaceSunken,
+                    fillColor: colors.surfaceSunken,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                      borderSide: const BorderSide(color: AppColors.border),
+                      borderSide: BorderSide(color: colors.border),
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                      borderSide: const BorderSide(color: AppColors.border),
+                      borderSide: BorderSide(color: colors.border),
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                      borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+                      borderSide: BorderSide(color: colors.primary, width: 1.5),
                     ),
                   ),
                 ),
@@ -2733,15 +2860,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceSunken,
+                    color: colors.surfaceSunken,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
+                    border: Border.all(color: colors.border.withValues(alpha: 0.6)),
                   ),
                   child: Column(
                     children: [
-                      const Text(
+                      Text(
                         'No custom variables defined yet.',
-                        style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
+                        style: TextStyle(color: colors.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 6),
@@ -2775,15 +2902,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   margin: const EdgeInsets.only(bottom: 12),
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceSunken,
+                    color: colors.surfaceSunken,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
+                    border: Border.all(color: colors.border.withValues(alpha: 0.6)),
                   ),
                   child: Column(
                     children: [
-                      const Text(
+                      Text(
                         'No step variables detected in graph.',
-                        style: TextStyle(color: AppColors.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
+                        style: TextStyle(color: colors.textSecondary, fontSize: 11.5, fontWeight: FontWeight.w500),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 6),
@@ -2821,31 +2948,31 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceElevated,
+                  color: colors.surfaceElevated,
                   borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.border),
+                  border: Border.all(color: colors.border),
                 ),
-                child: const Column(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        Icon(Icons.lightbulb_outline_rounded, size: 16, color: Color(0xFFEAB308)),
-                        SizedBox(width: 6),
+                        const Icon(Icons.lightbulb_outline_rounded, size: 16, color: Color(0xFFEAB308)),
+                        const SizedBox(width: 6),
                         Text(
                           'HOW TO USE VARIABLES',
-                          style: TextStyle(color: AppColors.textPrimary, fontSize: 10.5, fontWeight: FontWeight.bold, letterSpacing: 0.6),
+                          style: TextStyle(color: colors.textPrimary, fontSize: 10.5, fontWeight: FontWeight.bold, letterSpacing: 0.6),
                         ),
                       ],
                     ),
-                    SizedBox(height: 6),
+                    const SizedBox(height: 6),
                     Text(
                       'Wrap any variable name in curly braces to inject it into any field:\n'
                       '• Voice Speech: "Hello {guest_name}!"\n'
                       '• Screen Form: Room {target_room}\n'
                       '• Web URL: /status?batt={battery_pct}\n'
                       '• Condition: {battery_pct} < 20',
-                      style: TextStyle(color: AppColors.textSecondary, fontSize: 11, height: 1.45),
+                      style: TextStyle(color: colors.textSecondary, fontSize: 11, height: 1.45),
                     ),
                   ],
                 ),
@@ -2874,13 +3001,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       valType = 'boolean';
     }
 
+    final purpleColor = colors.isDark ? const Color(0xFFC084FC) : const Color(0xFF9333EA);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: colors.surfaceElevated,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2890,13 +3019,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF9333EA).withValues(alpha: 0.12),
+                  color: purpleColor.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   '{$key}',
-                  style: const TextStyle(
-                    color: Color(0xFF9333EA),
+                  style: TextStyle(
+                    color: purpleColor,
                     fontSize: 12,
                     fontFamily: 'monospace',
                     fontWeight: FontWeight.bold,
@@ -2907,18 +3036,18 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: AppColors.surfaceSunken,
+                  color: colors.surfaceSunken,
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
                   valType.toUpperCase(),
-                  style: const TextStyle(color: AppColors.textTertiary, fontSize: 9.5, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: colors.textTertiary, fontSize: 9.5, fontWeight: FontWeight.w700),
                 ),
               ),
               const Spacer(),
               // Copy Button
               IconButton(
-                icon: const Icon(Icons.copy_rounded, size: 15, color: AppColors.textSecondary),
+                icon: Icon(Icons.copy_rounded, size: 15, color: colors.textSecondary),
                 tooltip: 'Copy {$key}',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -2926,7 +3055,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               ),
               // Edit Button
               IconButton(
-                icon: const Icon(Icons.edit_outlined, size: 15, color: AppColors.textSecondary),
+                icon: Icon(Icons.edit_outlined, size: 15, color: colors.textSecondary),
                 tooltip: 'Edit Variable',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -2939,7 +3068,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               ),
               // Delete Button
               IconButton(
-                icon: const Icon(Icons.delete_outline_rounded, size: 15, color: AppColors.danger),
+                icon: Icon(Icons.delete_outline_rounded, size: 15, color: colors.danger),
                 tooltip: 'Delete Variable',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -2950,11 +3079,11 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           const SizedBox(height: 6),
           Row(
             children: [
-              const Text('Value: ', style: TextStyle(color: AppColors.textTertiary, fontSize: 11)),
+              Text('Value: ', style: TextStyle(color: colors.textTertiary, fontSize: 11)),
               Expanded(
                 child: Text(
                   '$actualVal',
-                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600, fontFamily: 'monospace'),
+                  style: TextStyle(color: colors.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600, fontFamily: 'monospace'),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -2962,7 +3091,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           ),
           if (desc != null && desc.isNotEmpty) ...[
             const SizedBox(height: 2),
-            Text(desc, style: const TextStyle(color: AppColors.textSecondary, fontSize: 10.5, fontStyle: FontStyle.italic)),
+            Text(desc, style: TextStyle(color: colors.textSecondary, fontSize: 10.5, fontStyle: FontStyle.italic)),
           ],
         ],
       ),
@@ -2970,13 +3099,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   }
 
   Widget _buildNodeVariableCard(AvailableVariable v) {
+    final blueColor = colors.isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: colors.surfaceElevated,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: colors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2986,13 +3117,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF0284C7).withValues(alpha: 0.12),
+                  color: blueColor.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   '{${v.name}}',
-                  style: const TextStyle(
-                    color: Color(0xFF0284C7),
+                  style: TextStyle(
+                    color: blueColor,
                     fontSize: 12,
                     fontFamily: 'monospace',
                     fontWeight: FontWeight.bold,
@@ -3002,7 +3133,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               const Spacer(),
               // Copy Button
               IconButton(
-                icon: const Icon(Icons.copy_rounded, size: 15, color: AppColors.textSecondary),
+                icon: Icon(Icons.copy_rounded, size: 15, color: colors.textSecondary),
                 tooltip: 'Copy {${v.name}}',
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -3011,7 +3142,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               // Focus Node on Canvas Button
               if (v.sourceNodeId != null)
                 IconButton(
-                  icon: const Icon(Icons.filter_center_focus_rounded, size: 15, color: AppColors.primary),
+                  icon: Icon(Icons.filter_center_focus_rounded, size: 15, color: colors.primary),
                   tooltip: 'Focus step on canvas',
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -3022,12 +3153,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           const SizedBox(height: 4),
           Row(
             children: [
-              const Icon(Icons.account_tree_outlined, size: 13, color: AppColors.textTertiary),
+              Icon(Icons.account_tree_outlined, size: 13, color: colors.textTertiary),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
                   v.source,
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 11),
+                  style: TextStyle(color: colors.textSecondary, fontSize: 11),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -3039,13 +3170,15 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   }
 
   Widget _buildSystemVariableCard(AvailableVariable v) {
+    final greenColor = colors.isDark ? const Color(0xFF4ADE80) : const Color(0xFF16A34A);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: AppColors.surfaceElevated,
+        color: colors.surfaceElevated,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
@@ -3056,13 +3189,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF16A34A).withValues(alpha: 0.12),
+                    color: greenColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     '{${v.name}}',
-                    style: const TextStyle(
-                      color: Color(0xFF16A34A),
+                    style: TextStyle(
+                      color: greenColor,
                       fontSize: 11.5,
                       fontFamily: 'monospace',
                       fontWeight: FontWeight.bold,
@@ -3072,13 +3205,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 const SizedBox(height: 4),
                 Text(
                   v.description ?? v.source,
-                  style: const TextStyle(color: AppColors.textSecondary, fontSize: 10.5),
+                  style: TextStyle(color: colors.textSecondary, fontSize: 10.5),
                 ),
               ],
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.copy_rounded, size: 15, color: AppColors.textSecondary),
+            icon: Icon(Icons.copy_rounded, size: 15, color: colors.textSecondary),
             tooltip: 'Copy {${v.name}}',
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -3129,7 +3262,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           const SizedBox(height: 2),
           Text(
             subtitle,
-            style: const TextStyle(color: AppColors.textTertiary, fontSize: 10),
+            style: TextStyle(color: colors.textTertiary, fontSize: 10),
           ),
         ],
       ),
@@ -3151,11 +3284,12 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) {
+          final colors = AppColors.of(ctx);
           return AlertDialog(
-            backgroundColor: AppColors.surface,
+            backgroundColor: colors.surface,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
-              side: const BorderSide(color: AppColors.border),
+              side: BorderSide(color: colors.border),
             ),
             title: Row(
               children: [
@@ -3163,7 +3297,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 const SizedBox(width: 10),
                 Text(
                   initialKey != null ? 'Edit Variable' : 'New Mission Variable',
-                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: colors.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ],
             ),
@@ -3173,45 +3307,45 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'Variable Name (Key)',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
                   TextField(
                     controller: keyController,
-                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontFamily: 'monospace'),
+                    style: TextStyle(color: colors.textPrimary, fontSize: 13, fontFamily: 'monospace'),
                     decoration: InputDecoration(
                       hintText: 'e.g. guest_name, target_room, retry_count',
-                      hintStyle: const TextStyle(color: AppColors.textTertiary, fontSize: 12),
+                      hintStyle: TextStyle(color: colors.textTertiary, fontSize: 12),
                       filled: true,
-                      fillColor: AppColors.surfaceSunken,
+                      fillColor: colors.surfaceSunken,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.primary, width: 1.5)),
                     ),
                   ),
                   const SizedBox(height: 14),
 
-                  const Text(
+                  Text(
                     'Data Type',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     decoration: BoxDecoration(
-                      color: AppColors.surfaceSunken,
+                      color: colors.surfaceSunken,
                       borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-                      border: Border.all(color: AppColors.border),
+                      border: Border.all(color: colors.border),
                     ),
                     child: DropdownButtonHideUnderline(
                       child: DropdownButton<String>(
                         isExpanded: true,
                         value: selectedType,
-                        dropdownColor: AppColors.surface,
-                        style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
+                        dropdownColor: colors.surface,
+                        style: TextStyle(color: colors.textPrimary, fontSize: 13),
                         items: const [
                           DropdownMenuItem(value: 'string', child: Text('Text (String)')),
                           DropdownMenuItem(value: 'number', child: Text('Number (Integer / Decimal)')),
@@ -3227,45 +3361,45 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  const Text(
+                  Text(
                     'Default / Initial Value',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
                   TextField(
                     controller: valController,
                     keyboardType: selectedType == 'number' ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text,
-                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
+                    style: TextStyle(color: colors.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
                       hintText: selectedType == 'boolean' ? 'true or false' : (selectedType == 'number' ? '0' : 'Default text...'),
-                      hintStyle: const TextStyle(color: AppColors.textTertiary, fontSize: 12),
+                      hintStyle: TextStyle(color: colors.textTertiary, fontSize: 12),
                       filled: true,
-                      fillColor: AppColors.surfaceSunken,
+                      fillColor: colors.surfaceSunken,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.primary, width: 1.5)),
                     ),
                   ),
                   const SizedBox(height: 14),
 
-                  const Text(
+                  Text(
                     'Description / Note (Optional)',
-                    style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                    style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 6),
                   TextField(
                     controller: descController,
-                    style: const TextStyle(color: AppColors.textPrimary, fontSize: 13),
+                    style: TextStyle(color: colors.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
                       hintText: 'What is this variable used for?',
-                      hintStyle: const TextStyle(color: AppColors.textTertiary, fontSize: 12),
+                      hintStyle: TextStyle(color: colors.textTertiary, fontSize: 12),
                       filled: true,
-                      fillColor: AppColors.surfaceSunken,
+                      fillColor: colors.surfaceSunken,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.primary, width: 1.5)),
                     ),
                   ),
                 ],
@@ -3274,7 +3408,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
+                child: Text('Cancel', style: TextStyle(color: colors.textSecondary)),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(
@@ -3310,7 +3444,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text('Variable {$key} saved'),
-                      backgroundColor: AppColors.success,
+                      backgroundColor: colors.success,
                       duration: const Duration(seconds: 2),
                       behavior: SnackBarBehavior.floating,
                     ),
@@ -3330,7 +3464,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('Copied {$varName} to clipboard!'),
-        backgroundColor: AppColors.success,
+        backgroundColor: colors.success,
         duration: const Duration(seconds: 2),
         behavior: SnackBarBehavior.floating,
       ),
@@ -3340,32 +3474,35 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   void _deleteVariable(String key) {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        title: const Text('Delete Variable?', style: TextStyle(color: AppColors.textPrimary, fontSize: 16)),
-        content: Text('Are you sure you want to delete variable "{$key}"? Steps referencing this variable might fail.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textSecondary)),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              final vars = Map<String, dynamic>.from(_graph.initialVariables);
-              vars.remove(key);
-              setState(() {
-                _graph.initialVariables = vars;
-              });
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Variable {$key} removed'), backgroundColor: AppColors.danger),
-              );
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+      builder: (ctx) {
+        final colors = AppColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: colors.surface,
+          title: Text('Delete Variable?', style: TextStyle(color: colors.textPrimary, fontSize: 16)),
+          content: Text('Are you sure you want to delete variable "{$key}"? Steps referencing this variable might fail.', style: TextStyle(color: colors.textSecondary)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text('Cancel', style: TextStyle(color: colors.textSecondary)),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: colors.danger),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                final vars = Map<String, dynamic>.from(_graph.initialVariables);
+                vars.remove(key);
+                setState(() {
+                  _graph.initialVariables = vars;
+                });
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Variable {$key} removed'), backgroundColor: colors.danger),
+                );
+              },
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -3386,70 +3523,75 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   }
 
   Widget _buildRightSidebar(GraphNode? selectedNode) {
-    return Container(
-      width: 320,
-      decoration: const BoxDecoration(
-        color: AppColors.surface,
-        border: Border(left: BorderSide(color: AppColors.border, width: 1.0)),
-      ),
-      child: selectedNode != null
-          ? Column(
-              children: [
-                Expanded(
-                  child: MissionNodeInspector(
-                    node: selectedNode,
-                    graph: _graph,
-                    onChanged: () => setState(() {}),
-                    onDelete: () => _deleteNode(selectedNode),
-                    availableMissions: _availableMissions,
-                    api: _api,
+    final colors = AppColors.of(context);
+    return Material(
+      color: colors.surface,
+      child: Container(
+        width: 320,
+        decoration: BoxDecoration(
+          border: Border(left: BorderSide(color: colors.border, width: 1.0)),
+        ),
+        child: selectedNode != null
+            ? Column(
+                children: [
+                  Expanded(
+                    child: MissionNodeInspector(
+                      node: selectedNode,
+                      graph: _graph,
+                      onChanged: () => setState(() {}),
+                      onDelete: () => _deleteNode(selectedNode),
+                      availableMissions: _availableMissions,
+                      api: _api,
+                      ros2: context.read<ConnectionProvider>().ros2,
+                    ),
                   ),
-                ),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: const BoxDecoration(
-                    color: AppColors.surfaceSunken,
-                    border: Border(top: BorderSide(color: AppColors.border)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.danger,
-                            side: const BorderSide(color: AppColors.danger),
-                            minimumSize: const Size(0, 36),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.buttonRadius)),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceSunken,
+                      border: Border(top: BorderSide(color: colors.border)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: colors.danger,
+                              side: BorderSide(color: colors.danger),
+                              minimumSize: const Size(0, 36),
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.buttonRadius)),
+                            ),
+                            icon: const Icon(Icons.delete_outline, size: 16),
+                            label: const Text('Delete Node', style: TextStyle(fontSize: 12)),
+                            onPressed: () => _deleteNode(selectedNode),
                           ),
-                          icon: const Icon(Icons.delete_outline, size: 16),
-                          label: const Text('Delete Node', style: TextStyle(fontSize: 12)),
-                          onPressed: () => _deleteNode(selectedNode),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        tooltip: 'Set as Entrypoint',
-                        icon: Icon(
-                          _graph.entrypoint == selectedNode.id ? Icons.flag : Icons.outlined_flag,
-                          color: AppColors.primary,
+                        const SizedBox(width: 8),
+                        IconButton(
+                          tooltip: 'Set as Entrypoint',
+                          icon: Icon(
+                            _graph.entrypoint == selectedNode.id ? Icons.flag : Icons.outlined_flag,
+                            color: colors.primary,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              _graph.entrypoint = selectedNode.id;
+                            });
+                          },
                         ),
-                        onPressed: () {
-                          setState(() {
-                            _graph.entrypoint = selectedNode.id;
-                          });
-                        },
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            )
-          : (_selectedEdge != null ? _buildEdgeInspector(_selectedEdge!) : _buildGraphOverview()),
+                ],
+              )
+            : (_selectedEdge != null ? _buildEdgeInspector(_selectedEdge!) : _buildGraphOverview()),
+      ),
     );
   }
 
   Widget _buildEdgeInspector(GraphEdge edge) {
+    final colors = AppColors.of(context);
     final fromNode = _graph.nodes.firstWhere(
       (n) => n.id == edge.fromNode,
       orElse: () => GraphNode(id: edge.fromNode, type: 'unknown', position: Offset.zero),
@@ -3468,19 +3610,19 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.alt_route, size: 20, color: AppColors.primary),
+              Icon(Icons.alt_route, size: 20, color: colors.primary),
               const SizedBox(width: 8),
-              const Text(
+              Text(
                 'Connection Line',
                 style: TextStyle(
-                  color: AppColors.textPrimary,
+                  color: colors.textPrimary,
                   fontSize: 14,
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const Spacer(),
               IconButton(
-                icon: const Icon(Icons.close, size: 18, color: AppColors.textSecondary),
+                icon: Icon(Icons.close, size: 18, color: colors.textSecondary),
                 tooltip: 'Deselect line',
                 onPressed: () => setState(() => _selectedEdge = null),
               ),
@@ -3490,43 +3632,43 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: AppColors.surfaceSunken,
+              color: colors.surfaceSunken,
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: colors.border),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'SOURCE STEP (OUT)',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                  style: TextStyle(color: colors.textSecondary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   fromName,
-                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 Text(
                   'Port: ${edge.fromPort}',
-                  style: const TextStyle(color: AppColors.primary, fontSize: 11),
+                  style: TextStyle(color: colors.primary, fontSize: 11),
                 ),
                 const SizedBox(height: 12),
-                const Center(
-                  child: Icon(Icons.south, size: 18, color: AppColors.textSecondary),
+                Center(
+                  child: Icon(Icons.south, size: 18, color: colors.textSecondary),
                 ),
                 const SizedBox(height: 12),
-                const Text(
+                Text(
                   'TARGET STEP (IN)',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5),
+                  style: TextStyle(color: colors.textSecondary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.5),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   toName,
-                  style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 Text(
                   'Port: ${edge.toPort}',
-                  style: const TextStyle(color: AppColors.success, fontSize: 11),
+                  style: TextStyle(color: colors.success, fontSize: 11),
                 ),
               ],
             ),
@@ -3537,7 +3679,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
               width: double.infinity,
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.danger,
+                  backgroundColor: colors.danger,
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppSpacing.buttonRadius)),
                 ),
@@ -3557,12 +3699,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   }
 
   Widget _buildGraphOverview() {
+    final colors = AppColors.of(context);
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('MISSION OVERVIEW', style: TextStyle(color: AppColors.textSecondary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+          Text('MISSION OVERVIEW', style: TextStyle(color: colors.textSecondary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
           const SizedBox(height: 16),
 
           _buildStatCard('Total Nodes', '${_graph.nodes.length}', Icons.grid_view),
@@ -3570,7 +3713,7 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           _buildStatCard('Total Connections', '${_graph.edges.length}', Icons.alt_route),
           const SizedBox(height: 16),
 
-          const Text('Entrypoint Node', style: TextStyle(color: AppColors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
+          Text('Entrypoint Node', style: TextStyle(color: colors.textSecondary, fontSize: 12, fontWeight: FontWeight.w600)),
           const SizedBox(height: 6),
           Builder(
             builder: (context) {
@@ -3590,17 +3733,17 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
                 key: ValueKey('entrypoint_${validEntrypoint}_${_graph.nodes.length}'),
                 isExpanded: true,
                 initialValue: validEntrypoint,
-                dropdownColor: AppColors.surface,
-                style: const TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500),
+                dropdownColor: colors.surface,
+                style: TextStyle(color: colors.textPrimary, fontSize: 13, fontWeight: FontWeight.w500),
                 decoration: InputDecoration(
                   filled: true,
-                  fillColor: AppColors.surfaceSunken,
+                  fillColor: colors.surfaceSunken,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.border)),
-                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.border)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppSpacing.inputRadius), borderSide: BorderSide(color: colors.primary, width: 1.5)),
                 ),
-                hint: const Text('No entrypoint selected', style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+                hint: Text('No entrypoint selected', style: TextStyle(color: colors.textSecondary, fontSize: 12)),
                 items: [
                   for (final n in _graph.nodes)
                     DropdownMenuItem(
@@ -3617,16 +3760,16 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
           ),
           const SizedBox(height: 20),
 
-          const Divider(color: AppColors.border),
+          Divider(color: colors.border),
           const SizedBox(height: 10),
-          const Text('TIPS', style: TextStyle(color: AppColors.textSecondary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
+          Text('TIPS', style: TextStyle(color: colors.textSecondary, fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 0.6)),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             '• Drag from any output port circle to an input port circle to create a connection wire.\n'
             '• Click on any connection wire to delete it.\n'
             '• Pan the canvas using mouse drag or scroll wheel.\n'
             '• Use the Node Library on the left to add new action blocks.',
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 12, height: 1.4),
+            style: TextStyle(color: colors.textSecondary, fontSize: 12, height: 1.4),
           ),
         ],
       ),
@@ -3634,20 +3777,21 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
   }
 
   Widget _buildStatCard(String label, String value, IconData icon) {
+    final colors = AppColors.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppColors.surfaceSunken,
+        color: colors.surfaceSunken,
         borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
-        border: Border.all(color: AppColors.border),
+        border: Border.all(color: colors.border),
       ),
       child: Row(
         children: [
-          Icon(icon, size: 20, color: AppColors.primary),
+          Icon(icon, size: 20, color: colors.primary),
           const SizedBox(width: 12),
-          Text(label, style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+          Text(label, style: TextStyle(color: colors.textSecondary, fontSize: 12)),
           const Spacer(),
-          Text(value, style: const TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+          Text(value, style: TextStyle(color: colors.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
         ],
       ),
     );

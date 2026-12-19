@@ -25,15 +25,17 @@ RobotStatus deriveRobotStatus({
       sdkState.missionStatus == 'paused') {
     return RobotStatus.missionInProgress;
   }
-  if (telemetry.chargeStatus == ChargeStatus.charging) {
-    return RobotStatus.charging;
-  }
-  if (telemetry.chargeStatus == ChargeStatus.full) {
-    if (telemetry.batteryPercentage != null &&
-        telemetry.batteryPercentage! < 99.95) {
-      return RobotStatus.charging;
-    }
+  if (telemetry.dockStatus == 'full' ||
+      (telemetry.chargeStatus == ChargeStatus.full &&
+          (telemetry.batteryPercentage ?? 0) >= 99.95)) {
     return RobotStatus.charged;
+  }
+  if (telemetry.isDockedOrCharging) {
+    if (telemetry.batteryPercentage != null &&
+        telemetry.batteryPercentage! >= 99.95) {
+      return RobotStatus.charged;
+    }
+    return RobotStatus.charging;
   }
   if (sdkState.mode == 'mapping') return RobotStatus.mapping;
   final speed = telemetry.linearSpeedMps;
@@ -51,6 +53,15 @@ extension RobotStatusStyle on RobotStatus {
         RobotStatus.moving => 'MOVING',
         RobotStatus.mapping => 'MAPPING',
         RobotStatus.missionInProgress => 'MISSION IN PROGRESS',
+      };
+
+  IconData get icon => switch (this) {
+        RobotStatus.idle => Icons.pause_circle_outline_rounded,
+        RobotStatus.charging => Icons.bolt_rounded,
+        RobotStatus.charged => Icons.battery_charging_full_rounded,
+        RobotStatus.moving => Icons.navigation_rounded,
+        RobotStatus.mapping => Icons.map_rounded,
+        RobotStatus.missionInProgress => Icons.play_circle_outline_rounded,
       };
 
   // Reuses AppColors' own robot-state legend rather than a second palette —

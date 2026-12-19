@@ -48,6 +48,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
 
   bool _isAiConfigured = false;
   AiAgentConfig? _aiConfig;
+  AppColorsTheme get colors => AppColors.of(context);
 
   final List<String> _quickPrompts = [
     'Go to pharmacy, ask if room 102 medicines are ready, if yes deliver to room 102 and collect feedback with voice, if no return to dock',
@@ -81,6 +82,13 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
   }
 
   Future<void> _initSpeech() async {
+    // speech_to_text plugin only provides native platform implementations on
+    // Android, iOS, and macOS. On Linux and Windows desktop, skip initialize()
+    // to prevent MissingPluginException.
+    if (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS) {
+      _speechAvailable = false;
+      return;
+    }
     try {
       _speechAvailable = await _speech.initialize(
         onError: (val) {
@@ -195,6 +203,19 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
   }
 
   Future<void> _toggleNativeSpeech() async {
+    if (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+                'Native device speech is not supported on desktop. Please select OpenAI or Groq Whisper in Settings.'),
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(label: 'Settings', onPressed: _openSettings),
+          ),
+        );
+      }
+      return;
+    }
     if (_isListening) {
       await _speech.stop();
       if (mounted) setState(() => _isListening = false);
@@ -320,17 +341,17 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
         child: Container(
           height: 38,
           decoration: BoxDecoration(
-            color: AppColors.surface,
+            color: colors.surface,
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: _isAiConfigured
-                  ? AppColors.primary.withValues(alpha: 0.4)
+                  ? colors.primary.withValues(alpha: 0.4)
                   : const Color(0xFFF59E0B).withValues(alpha: 0.5),
               width: 1.2,
             ),
             boxShadow: [
               BoxShadow(
-                color: AppColors.shadowTint.withValues(alpha: 0.12),
+                color: colors.shadowTint.withValues(alpha: 0.12),
                 blurRadius: 10,
                 offset: const Offset(0, 3),
               ),
@@ -351,21 +372,21 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                         padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(
                           color: _isAiConfigured
-                              ? AppColors.primary.withValues(alpha: 0.12)
-                              : const Color(0xFFFEF3C7),
+                              ? colors.primary.withValues(alpha: 0.12)
+                              : (colors.isDark ? const Color(0xFF78350F).withValues(alpha: 0.35) : const Color(0xFFFEF3C7)),
                           shape: BoxShape.circle,
                         ),
                         child: Icon(
                           Icons.auto_awesome,
-                          color: _isAiConfigured ? AppColors.primary : const Color(0xFFD97706),
+                          color: _isAiConfigured ? colors.primary : (colors.isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706)),
                           size: 14,
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Text(
+                      Text(
                         'AI Assistant',
                         style: TextStyle(
-                          color: AppColors.textPrimary,
+                          color: colors.textPrimary,
                           fontWeight: FontWeight.bold,
                           fontSize: 12,
                         ),
@@ -383,18 +404,18 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                       _toggleListening();
                     },
                     borderRadius: BorderRadius.circular(16),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                      child: Icon(Icons.mic_none_rounded, color: AppColors.primary, size: 16),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                      child: Icon(Icons.mic_none_rounded, color: colors.primary, size: 16),
                     ),
                   ),
                 ),
               InkWell(
                 onTap: () => setState(() => _isExpanded = true),
                 borderRadius: const BorderRadius.horizontal(right: Radius.circular(20)),
-                child: const Padding(
-                  padding: EdgeInsets.fromLTRB(2, 6, 10, 6),
-                  child: Icon(Icons.keyboard_arrow_up_rounded, color: AppColors.textSecondary, size: 18),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(2, 6, 10, 6),
+                  child: Icon(Icons.keyboard_arrow_up_rounded, color: colors.textSecondary, size: 18),
                 ),
               ),
             ],
@@ -408,17 +429,17 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
       elevation: 0,
       child: Container(
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(28),
           border: Border.all(
             color: _isAiConfigured
-                ? AppColors.primary.withValues(alpha: 0.35)
+                ? colors.primary.withValues(alpha: 0.35)
                 : const Color(0xFFF59E0B).withValues(alpha: 0.4),
             width: 1.2,
           ),
           boxShadow: [
             BoxShadow(
-              color: AppColors.shadowTint.withValues(alpha: 0.12),
+              color: colors.shadowTint.withValues(alpha: 0.12),
               blurRadius: 16,
               spreadRadius: 0,
               offset: const Offset(0, 4),
@@ -445,21 +466,21 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                       padding: const EdgeInsets.all(6),
                       decoration: BoxDecoration(
                         color: _isAiConfigured
-                            ? AppColors.primary.withValues(alpha: 0.12)
-                            : const Color(0xFFFEF3C7),
+                            ? colors.primary.withValues(alpha: 0.12)
+                            : (colors.isDark ? const Color(0xFF78350F).withValues(alpha: 0.35) : const Color(0xFFFEF3C7)),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
                         Icons.auto_awesome,
-                        color: _isAiConfigured ? AppColors.primary : const Color(0xFFD97706),
+                        color: _isAiConfigured ? colors.primary : (colors.isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706)),
                         size: 16,
                       ),
                     ),
                     const SizedBox(width: 10),
-                    const Text(
+                    Text(
                       'AI Workflow Assistant (Preview)',
                       style: TextStyle(
-                        color: AppColors.textPrimary,
+                        color: colors.textPrimary,
                         fontWeight: FontWeight.bold,
                         fontSize: 13.5,
                         letterSpacing: -0.2,
@@ -470,14 +491,14 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
                       decoration: BoxDecoration(
                         color: _isAiConfigured
-                            ? AppColors.primary.withValues(alpha: 0.1)
-                            : const Color(0xFFFEF3C7),
+                            ? colors.primary.withValues(alpha: 0.1)
+                            : (colors.isDark ? const Color(0xFF78350F).withValues(alpha: 0.35) : const Color(0xFFFEF3C7)),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
                         _isAiConfigured ? 'PREVIEW' : 'NOT CONFIGURED',
                         style: TextStyle(
-                          color: _isAiConfigured ? AppColors.primary : const Color(0xFFD97706),
+                          color: _isAiConfigured ? colors.primary : (colors.isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706)),
                           fontSize: 9.5,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.5,
@@ -508,13 +529,13 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                   padding: const EdgeInsets.all(6),
                   decoration: BoxDecoration(
                     color: _isAiConfigured
-                        ? AppColors.primary.withValues(alpha: 0.1)
-                        : AppColors.surfaceSunken,
+                        ? colors.primary.withValues(alpha: 0.1)
+                        : colors.surfaceSunken,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
                     _isAiConfigured ? Icons.mic_none_rounded : Icons.mic_off_outlined,
-                    color: _isAiConfigured ? AppColors.primary : AppColors.textTertiary,
+                    color: _isAiConfigured ? colors.primary : colors.textTertiary,
                     size: 16,
                   ),
                 ),
@@ -523,9 +544,9 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
             InkWell(
               onTap: () => setState(() => _isExpanded = true),
               borderRadius: const BorderRadius.horizontal(right: Radius.circular(28)),
-              child: const Padding(
-                padding: EdgeInsets.fromLTRB(2, 10, 12, 10),
-                child: Icon(Icons.keyboard_arrow_up_rounded, color: AppColors.textSecondary, size: 20),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(2, 10, 12, 10),
+                child: Icon(Icons.keyboard_arrow_up_rounded, color: colors.textSecondary, size: 20),
               ),
             ),
           ],
@@ -550,12 +571,12 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
           maxHeight: maxHeight,
         ),
         decoration: BoxDecoration(
-          color: AppColors.surface,
+          color: colors.surface,
           borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
-          border: Border.all(color: AppColors.border, width: 1.2),
+          border: Border.all(color: colors.border, width: 1.2),
           boxShadow: [
             BoxShadow(
-              color: AppColors.shadowTint.withValues(alpha: 0.14),
+              color: colors.shadowTint.withValues(alpha: 0.14),
               blurRadius: 24,
               spreadRadius: 0,
               offset: const Offset(0, 8),
@@ -574,10 +595,10 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
             // Top Bar
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: const BoxDecoration(
-                color: AppColors.surfaceElevated,
-                borderRadius: BorderRadius.vertical(top: Radius.circular(AppSpacing.cardRadius)),
-                border: Border(bottom: BorderSide(color: AppColors.border)),
+              decoration: BoxDecoration(
+                color: colors.surfaceElevated,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(AppSpacing.cardRadius)),
+                border: Border(bottom: BorderSide(color: colors.border)),
               ),
               child: Row(
                 children: [
@@ -585,10 +606,10 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                     width: 32,
                     height: 32,
                     decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.1),
+                      color: colors.primary.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.auto_awesome, color: AppColors.primary, size: 17),
+                    child: Icon(Icons.auto_awesome, color: colors.primary, size: 17),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
@@ -598,12 +619,12 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                       children: [
                         Row(
                           children: [
-                            const Flexible(
+                            Flexible(
                               child: Text(
                                 'AI Workflow Assistant',
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  color: AppColors.textPrimary,
+                                  color: colors.textPrimary,
                                   fontSize: 14.5,
                                   fontWeight: FontWeight.bold,
                                   letterSpacing: -0.2,
@@ -615,13 +636,13 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
                                 color: _isAiConfigured
-                                    ? AppColors.success.withValues(alpha: 0.12)
-                                    : const Color(0xFFFEF3C7),
+                                    ? colors.success.withValues(alpha: 0.12)
+                                    : (colors.isDark ? const Color(0xFF78350F).withValues(alpha: 0.35) : const Color(0xFFFEF3C7)),
                                 borderRadius: BorderRadius.circular(8),
                                 border: Border.all(
                                   color: _isAiConfigured
-                                      ? AppColors.success.withValues(alpha: 0.3)
-                                      : const Color(0xFFF59E0B).withValues(alpha: 0.4),
+                                      ? colors.success.withValues(alpha: 0.3)
+                                      : (colors.isDark ? const Color(0xFFF59E0B).withValues(alpha: 0.35) : const Color(0xFFF59E0B).withValues(alpha: 0.4)),
                                 ),
                               ),
                               child: Row(
@@ -631,7 +652,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                     width: 6,
                                     height: 6,
                                     decoration: BoxDecoration(
-                                      color: _isAiConfigured ? AppColors.success : const Color(0xFFD97706),
+                                      color: _isAiConfigured ? colors.success : (colors.isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706)),
                                       shape: BoxShape.circle,
                                     ),
                                   ),
@@ -641,7 +662,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                         ? (_aiConfig?.provider.displayName ?? 'Ready')
                                         : 'Not Configured',
                                     style: TextStyle(
-                                      color: _isAiConfigured ? AppColors.success : const Color(0xFFB45309),
+                                      color: _isAiConfigured ? colors.success : (colors.isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309)),
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
                                     ),
@@ -652,10 +673,10 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                           ],
                         ),
                         const SizedBox(height: 1),
-                        const Text(
+                        Text(
                           'Preview version — review synthesized nodes and safety fallbacks before execution',
                           style: TextStyle(
-                            color: AppColors.textSecondary,
+                            color: colors.textSecondary,
                             fontSize: 11.5,
                           ),
                         ),
@@ -666,7 +687,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                   Tooltip(
                     message: 'AI Provider & Credentials',
                     child: IconButton(
-                      icon: const Icon(Icons.settings_outlined, color: AppColors.textSecondary, size: 20),
+                      icon: Icon(Icons.settings_outlined, color: colors.textSecondary, size: 20),
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       splashRadius: 18,
@@ -678,7 +699,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                   Tooltip(
                     message: 'Minimize',
                     child: IconButton(
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textSecondary, size: 22),
+                      icon: Icon(Icons.keyboard_arrow_down_rounded, color: colors.textSecondary, size: 22),
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                       splashRadius: 18,
@@ -753,13 +774,13 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
 
                   // Suggestions / Quick Prompts
                   Row(
-                    children: const [
-                      Icon(Icons.lightbulb_outline, size: 13, color: AppColors.textSecondary),
-                      SizedBox(width: 4),
+                    children: [
+                      Icon(Icons.lightbulb_outline, size: 13, color: colors.textSecondary),
+                      const SizedBox(width: 4),
                       Text(
                         'SAMPLE AMR WORKFLOWS',
                         style: TextStyle(
-                          color: AppColors.textSecondary,
+                          color: colors.textSecondary,
                           fontSize: 10.5,
                           fontWeight: FontWeight.bold,
                           letterSpacing: 0.6,
@@ -783,14 +804,14 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                 : '📋 Questionnaire Form';
                         return ActionChip(
                           visualDensity: VisualDensity.compact,
-                          backgroundColor: AppColors.surfaceSunken,
-                          side: const BorderSide(color: AppColors.border),
+                          backgroundColor: colors.surfaceSunken,
+                          side: BorderSide(color: colors.border),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
                           label: Text(
                             label,
                             style: TextStyle(
-                              color: _isAiConfigured ? AppColors.textPrimary : AppColors.textTertiary,
+                              color: _isAiConfigured ? colors.textPrimary : colors.textTertiary,
                               fontSize: 11.5,
                               fontWeight: FontWeight.w500,
                             ),
@@ -821,23 +842,23 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFEFF6FF),
+                        color: colors.isDark ? colors.info.withValues(alpha: 0.15) : const Color(0xFFEFF6FF),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFF93C5FD)),
+                        border: Border.all(color: colors.isDark ? colors.info.withValues(alpha: 0.3) : const Color(0xFF93C5FD)),
                       ),
                       child: Row(
                         children: [
-                          const SizedBox(
+                          SizedBox(
                             width: 14,
                             height: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF2563EB)),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: colors.info),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               'Transcribing audio with ${_voiceEngineLabel ?? "Whisper AI"} model...',
-                              style: const TextStyle(
-                                color: Color(0xFF1D4ED8),
+                              style: TextStyle(
+                                color: colors.isDark ? colors.info : const Color(0xFF1D4ED8),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                               ),
@@ -853,17 +874,17 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                       decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.08),
+                        color: colors.primary.withValues(alpha: 0.08),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.primary.withValues(alpha: 0.3)),
+                        border: Border.all(color: colors.primary.withValues(alpha: 0.3)),
                       ),
                       child: Row(
                         children: [
                           Container(
                             width: 8,
                             height: 8,
-                            decoration: const BoxDecoration(
-                              color: AppColors.danger,
+                            decoration: BoxDecoration(
+                              color: colors.danger,
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -871,7 +892,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                           Expanded(
                             child: Text(
                               'Recording audio (${_voiceEngineLabel ?? "Voice Model"})... Click stop when finished.',
-                              style: const TextStyle(color: AppColors.primary, fontSize: 11.5, fontWeight: FontWeight.w600),
+                              style: TextStyle(color: colors.primary, fontSize: 11.5, fontWeight: FontWeight.w600),
                             ),
                           ),
                           InkWell(
@@ -879,7 +900,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                               decoration: BoxDecoration(
-                                color: AppColors.danger,
+                                color: colors.danger,
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: const Text(
@@ -895,14 +916,14 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                   // Prompt TextField Container
                   Container(
                     decoration: BoxDecoration(
-                      color: AppColors.surfaceSunken,
+                      color: colors.surfaceSunken,
                       borderRadius: BorderRadius.circular(AppSpacing.inputRadius),
                       border: Border.all(
                         color: !_isAiConfigured
-                            ? AppColors.border
+                            ? colors.border
                             : (_isListening
-                                ? AppColors.primary
-                                : (_focusNode.hasFocus ? AppColors.primary : AppColors.border)),
+                                ? colors.primary
+                                : (_focusNode.hasFocus ? colors.primary : colors.border)),
                         width: 1.2,
                       ),
                     ),
@@ -915,7 +936,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                           maxLines: 3,
                           minLines: 2,
                           style: TextStyle(
-                            color: _isAiConfigured ? AppColors.textPrimary : AppColors.textTertiary,
+                            color: _isAiConfigured ? colors.textPrimary : colors.textTertiary,
                             fontSize: 13.5,
                             height: 1.4,
                           ),
@@ -923,7 +944,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                             hintText: _isAiConfigured
                                 ? 'Describe your robot workflow or speak via mic (e.g. Go to pharmacy, ask if room 102 medicines are ready, if yes deliver and collect feedback, if no dock)...'
                                 : 'AI is not configured. Add an API key or local model in Settings to enable text prompt, voice mic, and workflow generation.',
-                            hintStyle: const TextStyle(color: AppColors.textTertiary, fontSize: 12.5),
+                            hintStyle: TextStyle(color: colors.textTertiary, fontSize: 12.5),
                             contentPadding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
                             border: InputBorder.none,
                           ),
@@ -938,17 +959,17 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                 FilledButton.icon(
                                   onPressed: null,
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: AppColors.surfaceElevated,
+                                    backgroundColor: colors.surfaceElevated,
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                                     elevation: 0,
                                   ),
-                                  icon: const SizedBox(
+                                  icon: SizedBox(
                                     width: 12,
                                     height: 12,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary),
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
                                   ),
-                                  label: const Text('Transcribing...', style: TextStyle(fontSize: 11.5, color: AppColors.primary)),
+                                  label: Text('Transcribing...', style: TextStyle(fontSize: 11.5, color: colors.primary)),
                                 )
                               else
                                 Tooltip(
@@ -959,7 +980,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                       ? FilledButton.icon(
                                           onPressed: (!_isAiConfigured || _isGenerating) ? null : _toggleListening,
                                           style: FilledButton.styleFrom(
-                                            backgroundColor: AppColors.danger,
+                                            backgroundColor: colors.danger,
                                             foregroundColor: Colors.white,
                                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -975,11 +996,11 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                       : OutlinedButton.icon(
                                           onPressed: (!_isAiConfigured || _isGenerating) ? null : _toggleListening,
                                           style: OutlinedButton.styleFrom(
-                                            foregroundColor: _isAiConfigured ? AppColors.primary : AppColors.textTertiary,
+                                            foregroundColor: _isAiConfigured ? colors.primary : colors.textTertiary,
                                             side: BorderSide(
                                               color: _isAiConfigured
-                                                  ? AppColors.primary.withValues(alpha: 0.35)
-                                                  : AppColors.border,
+                                                  ? colors.primary.withValues(alpha: 0.35)
+                                                  : colors.border,
                                             ),
                                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -987,14 +1008,14 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                           icon: Icon(
                                             Icons.mic_none_rounded,
                                             size: 16,
-                                            color: _isAiConfigured ? null : AppColors.textTertiary,
+                                            color: _isAiConfigured ? null : colors.textTertiary,
                                           ),
                                           label: Text(
                                             'Voice Input',
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w600,
-                                              color: _isAiConfigured ? null : AppColors.textTertiary,
+                                              color: _isAiConfigured ? null : colors.textTertiary,
                                             ),
                                           ),
                                         ),
@@ -1007,9 +1028,9 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                   child: InkWell(
                                     onTap: () => setState(() => _promptController.clear()),
                                     borderRadius: BorderRadius.circular(6),
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(4),
-                                      child: Icon(Icons.clear, color: AppColors.textSecondary, size: 16),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: Icon(Icons.clear, color: colors.textSecondary, size: 16),
                                     ),
                                   ),
                                 ),
@@ -1027,9 +1048,9 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                                       ? _generateMission
                                       : null,
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: AppColors.primary,
+                                    backgroundColor: colors.primary,
                                     foregroundColor: Colors.white,
-                                    disabledBackgroundColor: AppColors.primary.withValues(alpha: 0.25),
+                                    disabledBackgroundColor: colors.primary.withValues(alpha: 0.25),
                                     disabledForegroundColor: Colors.white.withValues(alpha: 0.6),
                                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -1061,10 +1082,14 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                       decoration: BoxDecoration(
-                        color: _isError ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7),
+                        color: _isError
+                            ? (colors.isDark ? colors.danger.withValues(alpha: 0.15) : const Color(0xFFFEE2E2))
+                            : (colors.isDark ? colors.success.withValues(alpha: 0.15) : const Color(0xFFDCFCE7)),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                          color: _isError ? const Color(0xFFFCA5A5) : const Color(0xFF86EFAC),
+                          color: _isError
+                              ? (colors.isDark ? colors.danger.withValues(alpha: 0.35) : const Color(0xFFFCA5A5))
+                              : (colors.isDark ? colors.success.withValues(alpha: 0.35) : const Color(0xFF86EFAC)),
                         ),
                       ),
                       child: Row(
@@ -1072,7 +1097,7 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                         children: [
                           Icon(
                             _isError ? Icons.error_outline_rounded : Icons.check_circle_rounded,
-                            color: _isError ? AppColors.danger : AppColors.success,
+                            color: _isError ? colors.danger : colors.success,
                             size: 17,
                           ),
                           const SizedBox(width: 8),
@@ -1080,7 +1105,9 @@ class _AiMissionAssistantWidgetState extends State<AiMissionAssistantWidget> {
                             child: Text(
                               _statusMessage!,
                               style: TextStyle(
-                                color: _isError ? const Color(0xFF991B1B) : const Color(0xFF166534),
+                                color: _isError
+                                    ? (colors.isDark ? colors.danger : const Color(0xFF991B1B))
+                                    : (colors.isDark ? colors.success : const Color(0xFF166534)),
                                 fontSize: 12,
                                 fontWeight: FontWeight.w500,
                               ),

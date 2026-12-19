@@ -149,6 +149,7 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final isDesktop = Breakpoints.of(context) == DeviceClass.desktop;
     final selectedMission = widget.missions
         .cast<Map<String, dynamic>?>()
@@ -166,8 +167,8 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.alt_route_rounded,
-                        size: 20, color: AppColors.primary),
+                    Icon(Icons.alt_route_rounded,
+                        size: 20, color: colors.primary),
                     const SizedBox(width: AppSpacing.sm),
                     Text(
                       'Mission to Execute',
@@ -179,25 +180,35 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                   ],
                 ),
                 const SizedBox(height: AppSpacing.md),
-                DropdownButtonFormField<String>(
-                  initialValue: _missionId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Select Mission',
-                    hintText: 'Choose a mission from your library',
-                    prefixIcon: Icon(Icons.list_alt_rounded),
-                  ),
-                  items: [
-                    for (final m in widget.missions)
-                      DropdownMenuItem(
-                        value: m['id'] as String,
-                        child: Text(
-                          '${m['name'] as String? ?? m['id'] as String} (${(m['steps'] as List? ?? const []).length} steps${m['map'] != null ? ' · Map: ${m['map']}' : ''})',
+                Builder(builder: (context) {
+                  final uniqueMissions = <String, Map<String, dynamic>>{};
+                  for (final m in widget.missions) {
+                    final id = m['id']?.toString() ?? '';
+                    if (id.isNotEmpty && !uniqueMissions.containsKey(id)) {
+                      uniqueMissions[id] = m;
+                    }
+                  }
+                  final effectiveMissionId = uniqueMissions.containsKey(_missionId) ? _missionId : null;
+                  return DropdownButtonFormField<String>(
+                    initialValue: effectiveMissionId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Select Mission',
+                      hintText: 'Choose a mission from your library',
+                      prefixIcon: Icon(Icons.list_alt_rounded),
+                    ),
+                    items: [
+                      for (final m in uniqueMissions.values)
+                        DropdownMenuItem(
+                          value: m['id'] as String,
+                          child: Text(
+                            '${m['name'] as String? ?? m['id'] as String} (${(m['steps'] as List? ?? const []).length} steps${m['map'] != null ? ' · Map: ${m['map']}' : ''})',
+                          ),
                         ),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => _missionId = v),
-                ),
+                    ],
+                    onChanged: (v) => setState(() => _missionId = v),
+                  );
+                }),
                 const SizedBox(height: AppSpacing.md),
                 TextField(
                   controller: _nameController,
@@ -222,8 +233,8 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.repeat_rounded,
-                        size: 20, color: AppColors.primary),
+                    Icon(Icons.repeat_rounded,
+                        size: 20, color: colors.primary),
                     const SizedBox(width: AppSpacing.sm),
                     Text(
                       'Recurrence & Frequency',
@@ -266,9 +277,9 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                 ],
                 if (_repeat == 'weekly') ...[
                   const SizedBox(height: AppSpacing.md),
-                  const Text('Repeat on days:',
+                  Text('Repeat on days:',
                       style: TextStyle(
-                          fontSize: 13, color: AppColors.textSecondary)),
+                          fontSize: 13, color: colors.textSecondary)),
                   const SizedBox(height: AppSpacing.xs),
                   Wrap(
                     spacing: AppSpacing.xs,
@@ -303,8 +314,8 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.access_time_rounded,
-                        size: 20, color: AppColors.primary),
+                    Icon(Icons.access_time_rounded,
+                        size: 20, color: colors.primary),
                     const SizedBox(width: AppSpacing.sm),
                     Text(
                       'Trigger Time',
@@ -322,18 +333,18 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 8),
                       decoration: BoxDecoration(
-                        color: AppColors.primary.withValues(alpha: 0.12),
+                        color: colors.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                         border: Border.all(
-                            color: AppColors.primary.withValues(alpha: 0.3)),
+                            color: colors.primary.withValues(alpha: 0.3)),
                       ),
                       child: Text(
                         _time.format(context),
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.bold,
                           fontFamily: 'monospace',
-                          color: AppColors.primary,
+                          color: colors.primary,
                         ),
                       ),
                     ),
@@ -397,8 +408,8 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.preview_rounded,
-                    size: 20, color: AppColors.accent),
+                Icon(Icons.preview_rounded,
+                    size: 20, color: colors.accent),
                 const SizedBox(width: AppSpacing.sm),
                 Text(
                   'Schedule Summary',
@@ -413,9 +424,9 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
             Container(
               padding: const EdgeInsets.all(AppSpacing.md),
               decoration: BoxDecoration(
-                color: AppColors.surfaceSunken,
+                color: colors.surfaceSunken,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppColors.border),
+                border: Border.all(color: colors.border),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -425,15 +436,15 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
                     style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
-                        color: AppColors.textSecondary),
+                        color: colors.textSecondary),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     'The robot will autonomously start "$missionTitle" at ${_time.format(context)} ($repeatSummary).',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
+                      color: colors.textPrimary,
                     ),
                   ),
                 ],
@@ -443,20 +454,20 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
               const SizedBox(height: AppSpacing.md),
               Row(
                 children: [
-                  const Icon(Icons.alt_route_rounded,
-                      size: 16, color: AppColors.textSecondary),
+                  Icon(Icons.alt_route_rounded,
+                      size: 16, color: colors.textSecondary),
                   const SizedBox(width: 6),
                   Text(
                     'Route steps: ${(selectedMission['steps'] as List? ?? const []).length} steps configured',
-                    style: const TextStyle(
-                        fontSize: 13, color: AppColors.textSecondary),
+                    style: TextStyle(
+                        fontSize: 13, color: colors.textSecondary),
                   ),
                 ],
               ),
             ],
             const Spacer(),
             if (_error != null) ...[
-              Text(_error!, style: const TextStyle(color: AppColors.danger)),
+              Text(_error!, style: TextStyle(color: colors.danger)),
               const SizedBox(height: AppSpacing.sm),
             ],
             SizedBox(
@@ -465,11 +476,11 @@ class _ScheduleEditorScreenState extends State<ScheduleEditorScreen> {
               child: FilledButton.icon(
                 onPressed: _saving ? null : _save,
                 icon: _saving
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 18,
                         height: 18,
                         child: CircularProgressIndicator(
-                            strokeWidth: 2, color: AppColors.textOnPrimary),
+                            strokeWidth: 2, color: colors.textOnPrimary),
                       )
                     : const Icon(Icons.check_rounded, size: 20),
                 label: Text(

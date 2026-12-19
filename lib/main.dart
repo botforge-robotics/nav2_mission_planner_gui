@@ -11,8 +11,9 @@ import 'services/gamepad_service.dart';
 import 'screens/splash_screen.dart';
 import 'theme/app_theme.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppThemeController.instance.init();
   GamepadService.instance.init();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   SystemChrome.setPreferredOrientations([
@@ -48,11 +49,18 @@ class NavProMiniApp extends StatelessWidget {
           },
         ),
       ],
-      child: MaterialApp(
-        title: 'NavPro Mini',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.light,
-        home: const SplashScreen(),
+      child: ListenableBuilder(
+        listenable: AppThemeController.instance,
+        builder: (context, _) {
+          return MaterialApp(
+            title: 'NavPro Mini',
+            debugShowCheckedModeBanner: false,
+            theme: AppTheme.light,
+            darkTheme: AppTheme.dark,
+            themeMode: AppThemeController.instance.mode,
+            home: const SplashScreen(),
+          );
+        },
       ),
     );
   }

@@ -30,3 +30,10 @@ server/data/
 *.tar.gz
 *.zip
 *.apk
+*.aab
+
+# Agent artifacts
+.agents/
+skills-lock.json
+
+.build/

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:geometry_msgs/msg.dart' as geometry_msgs;
@@ -18,10 +19,12 @@ import '../../models/map_zone.dart';
 import '../../models/fleet_models.dart';
 import '../../providers/fleet_provider.dart';
 import 'package:provider/provider.dart';
+import '../../models/road_network.dart';
+import '../../services/active_map_controller.dart';
 import '../../theme/app_theme.dart';
 import '../design/fade_in.dart';
-
 import '../design/skeleton.dart';
+import 'goal_pose_validator.dart';
 
 /// Converts a map-frame world point to the base map's own pixel space —
 /// the coordinate system every overlay in this file (robot, dock, saved
@@ -219,7 +222,62 @@ class OccupancyGridView extends StatefulWidget {
     this.fleetRobots,
     this.selectedFleetRobotId,
     this.onFleetRobotTap,
+    this.roadNetwork,
+    this.showRoadNetwork = true,
+    this.roadNetworkEditorMode = false,
+    this.isPlacingRoadNode = false,
+    this.selectedRoadNodeId,
+    this.selectedRoadEdgeId,
+    this.onRoadNodeTap,
+    this.onRoadEdgeTap,
+    this.onRoadNodeMoved,
+    this.onRoadNodeMoveEnd,
+    this.onMapLongPressWorld,
+    this.onGridChanged,
+    this.onGlobalCostmapChanged,
+    this.draftMarkerColor,
+    this.mapName,
+    this.robotRadius = GoalPoseValidator.robotRadiusMeters,
+    this.newsCompassAlignment = Alignment.bottomRight,
+    this.newsCompassMargin = const EdgeInsets.all(10),
+    this.slamAnchorYawRad,
+    this.northYawRad,
   });
+
+  /// The active map name to display, or null to track [ActiveMapController.instance.activeMap].
+  final String? mapName;
+
+  /// Physical circular footprint radius of the robot in meters (default 0.15m = 30cm diameter).
+  final double robotRadius;
+  final Alignment newsCompassAlignment;
+  final EdgeInsets newsCompassMargin;
+
+  /// Initial compass ENU yaw captured when SLAM mapping started, used to keep
+  /// live SLAM view North-up (matching the post-save compass-aligned map).
+  final double? slamAnchorYawRad;
+
+  /// Direction of True North in the map frame (ENU radians, default `pi/2` = straight up).
+  final double? northYawRad;
+
+  static final Set<_OccupancyGridViewState> _activeInstances = {};
+
+  /// Clears the static grid cache across all OccupancyGridView widgets.
+  /// If [newMapName] is provided, sets [_cachedMapName] to expect that map.
+  static void clearMapCache({String? newMapName}) {
+    _OccupancyGridViewState._cachedGrid = null;
+    _OccupancyGridViewState._cachedImage = null;
+    _OccupancyGridViewState._cachedMapName = newMapName;
+    for (final state in List<_OccupancyGridViewState>.from(_activeInstances)) {
+      state.clearAndReload(targetMapName: newMapName);
+    }
+  }
+
+  /// Instructs all active OccupancyGridView widgets to re-fetch the active map.
+  static void reloadActiveMap({String? targetMapName}) {
+    for (final state in List<_OccupancyGridViewState>.from(_activeInstances)) {
+      state.reloadMap(force: true, targetMapName: targetMapName);
+    }
+  }
 
 
   final Ros2 ros2;
@@ -357,6 +415,21 @@ class OccupancyGridView extends StatefulWidget {
 
   static nav_msgs.OccupancyGrid? get cachedGrid => _OccupancyGridViewState._cachedGrid;
 
+  final RoadNetwork? roadNetwork;
+  final bool showRoadNetwork;
+  final bool roadNetworkEditorMode;
+  final bool isPlacingRoadNode;
+  final int? selectedRoadNodeId;
+  final int? selectedRoadEdgeId;
+  final void Function(RoadNode node)? onRoadNodeTap;
+  final void Function(RoadEdge edge)? onRoadEdgeTap;
+  final void Function(int nodeId, double x, double y)? onRoadNodeMoved;
+  final VoidCallback? onRoadNodeMoveEnd;
+  final void Function(Offset worldPoint)? onMapLongPressWorld;
+  final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
+  final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
+  final Color? draftMarkerColor;
+
   @override
 
   State<OccupancyGridView> createState() => _OccupancyGridViewState();
@@ -375,6 +448,29 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   Subscriber<nav_msgs.Odometry>? _odomSub;
   geometry_msgs.PoseWithCovarianceStamped? _odomPose;
   int? _draggingVertexIndex;
+  int? _draggingRoadNodeId;
+  double? _fetchedNorthYawRad;
+  double _viewRotationRad = 0.0;
+  double _gestureStartRotationRad = 0.0;
+
+  Future<void> _loadNorthYaw() async {
+    if (widget.isMapping || widget.northYawRad != null) return;
+    final rawUrl = widget.ros2.url?.toString();
+    if (rawUrl == null || rawUrl.isEmpty) return;
+    final host = Uri.tryParse(rawUrl)?.host;
+    if (host == null || host.isEmpty) return;
+    try {
+      final resp = await http
+          .get(Uri.parse('http://$host:8090/api/v1/maps/current/info'))
+          .timeout(const Duration(seconds: 2));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        if (data is Map && data['north_yaw'] is num && mounted) {
+          setState(() => _fetchedNorthYawRad = (data['north_yaw'] as num).toDouble());
+        }
+      }
+    } catch (_) {}
+  }
 
 
   /// The live `map` -> `odom` transform, tracked only while the local
@@ -386,8 +482,11 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   _RigidTransform2D? _mapOdomTransform;
 
   Subscriber<geometry_msgs.PoseWithCovarianceStamped>? _slamPoseSub;
+  static String? _cachedMapName;
   static nav_msgs.OccupancyGrid? _cachedGrid;
   static ui.Image? _cachedImage;
+  static bool? _cachedIsDark;
+  bool? _lastIsDark;
 
   nav_msgs.OccupancyGrid? _grid;
   ui.Image? _image;
@@ -470,12 +569,16 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       ..info.origin.position.z = 0.0
       ..info.origin.orientation.w = 1.0;
 
+    final isDark = AppThemeController.instance.isDarkMode;
     final pixels = Uint8List(width * height * 4);
+    final unkR = isDark ? 20 : 200;
+    final unkG = isDark ? 26 : 200;
+    final unkB = isDark ? 38 : 200;
     for (var i = 0; i < width * height; i++) {
       final pi = i * 4;
-      pixels[pi] = 200; // neutral gray for unexplored map canvas
-      pixels[pi + 1] = 200;
-      pixels[pi + 2] = 200;
+      pixels[pi] = unkR;
+      pixels[pi + 1] = unkG;
+      pixels[pi + 2] = unkB;
       pixels[pi + 3] = 255;
     }
 
@@ -504,6 +607,95 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   bool _buildingGlobalCostmap = false;
   bool _buildingLocalCostmap = false;
 
+  static final Uint8List _globalCostmapLut = _createCostmapLut(isGlobal: true);
+  static final Uint8List _localCostmapLut = _createCostmapLut(isGlobal: false);
+
+  static Uint8List _createCostmapLut({required bool isGlobal}) {
+    final lut = Uint8List(256 * 4);
+    for (int v = 0; v < 256; v++) {
+      final offset = v * 4;
+      // In Nav2:
+      // 0: free space -> fully transparent
+      // 1..3: near-zero inflation noise -> transparent to keep dark floors deep and clean
+      // 4..98: inflation gradient
+      // 99..100: inscribed and lethal obstacles
+      // 254: lethal obstacle
+      // 255: unknown -> transparent
+      if (v <= 3 || v == 255) {
+        lut[offset] = 0;
+        lut[offset + 1] = 0;
+        lut[offset + 2] = 0;
+        lut[offset + 3] = 0;
+        continue;
+      }
+
+      int r, g, b, a;
+      if (isGlobal) {
+        // Global Costmap (Planner & Static potential field)
+        // High-contrast scientific palette: Electric Cyan -> Tech Violet -> Neon Fuchsia (lethal)
+        if (v >= 99) {
+          // Lethal obstacle / inscribed radius: vibrant neon fuchsia/rose
+          r = 255;
+          g = 0;
+          b = 90;
+          a = 210;
+        } else {
+          // Inflation decay gradient (4 to 98)
+          final t = ((v - 4) / (98 - 4)).clamp(0.0, 1.0);
+          if (t < 0.5) {
+            // Cyan (#06B6D4: 6, 182, 212) -> Violet (#8B5CF6: 139, 92, 246)
+            final segmentT = t * 2.0;
+            r = (6 + (139 - 6) * segmentT).round();
+            g = (182 + (92 - 182) * segmentT).round();
+            b = (212 + (246 - 212) * segmentT).round();
+          } else {
+            // Violet (#8B5CF6) -> Magenta (#D946EF: 217, 70, 239)
+            final segmentT = (t - 0.5) * 2.0;
+            r = (139 + (217 - 139) * segmentT).round();
+            g = (92 + (70 - 92) * segmentT).round();
+            b = (246 + (239 - 246) * segmentT).round();
+          }
+          // Smooth progressive alpha: subtle glow at edge (30), solidifying near obstacles (160)
+          a = (30 + 130 * pow(t, 1.2)).round().clamp(0, 255);
+        }
+      } else {
+        // Local Costmap (Dynamic Obstacles from LiDAR sensor)
+        // High-visibility safety palette: Amber Gold -> Safety Orange -> Radiant Laser Red (lethal)
+        if (v >= 99) {
+          // Dynamic Lethal Obstacle: High-intensity laser red
+          r = 255;
+          g = 30;
+          b = 40;
+          a = 225;
+        } else {
+          // Dynamic obstacle inflation (4 to 98)
+          final t = ((v - 4) / (98 - 4)).clamp(0.0, 1.0);
+          if (t < 0.5) {
+            // Amber (#FBBF24: 251, 191, 36) -> Safety Orange (#F97316: 249, 115, 22)
+            final segmentT = t * 2.0;
+            r = (251 + (249 - 251) * segmentT).round();
+            g = (191 + (115 - 191) * segmentT).round();
+            b = (36 + (22 - 36) * segmentT).round();
+          } else {
+            // Safety Orange (#F97316) -> Vermillion (#EA580C: 234, 88, 12)
+            final segmentT = (t - 0.5) * 2.0;
+            r = (249 + (234 - 249) * segmentT).round();
+            g = (115 + (88 - 115) * segmentT).round();
+            b = (22 + (12 - 22) * segmentT).round();
+          }
+          // Dynamic obstacle alpha: punchy presence without washing out background
+          a = (35 + 140 * pow(t, 1.2)).round().clamp(0, 255);
+        }
+      }
+
+      lut[offset] = r;
+      lut[offset + 1] = g;
+      lut[offset + 2] = b;
+      lut[offset + 3] = a;
+    }
+    return lut;
+  }
+
   Offset? _draftPixel;
   double _draftYaw = 0;
 
@@ -530,26 +722,49 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   /// taps applied to *where the handle itself ends up drawn*: get it from
   /// Flutter's own transform pipeline, don't re-derive it.
   final _handleLink = LayerLink();
+  final _roadNodeLink = LayerLink();
 
   TransformationController? _ownedController;
   TransformationController get _controller =>
       widget.transformationController ??
       (_ownedController ??= TransformationController());
 
+  Timer? _mapRetryTimer;
+
   @override
   void initState() {
     super.initState();
+    OccupancyGridView._activeInstances.add(this);
+    ActiveMapController.instance.addListener(_onActiveMapChanged);
+    _loadNorthYaw();
     _pose = widget.initialPose;
     _path = widget.initialPath;
+    final activeIsDark = AppThemeController.instance.isDarkMode;
+    if (_cachedIsDark != null && _cachedIsDark != activeIsDark) {
+      _cachedImage = null;
+    }
+
+    final expectedMap = widget.mapName ?? ActiveMapController.instance.activeMap;
+    if (_cachedMapName != null && expectedMap != null && _cachedMapName != expectedMap) {
+      // Invalidate stale cache from previous map session
+      _cachedGrid = null;
+      _cachedImage = null;
+      _cachedMapName = expectedMap;
+    }
+
     if (widget.isMapping) {
+      _cachedGrid = null;
+      _cachedImage = null;
+      _cachedMapName = null;
       _initMappingPlaceholderGrid();
     } else if (_cachedGrid != null && _cachedImage != null) {
       _grid = _cachedGrid;
       _image = _cachedImage;
-      if (widget.onMapLoaded != null) {
+      if (widget.onMapLoaded != null || widget.onGridChanged != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _grid != null) {
             widget.onMapLoaded?.call(_grid!);
+            widget.onGridChanged?.call(_grid!);
           }
         });
       }
@@ -561,6 +776,91 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // high zoom instead of staying a legible, constant-size "you are here".
     _controller.addListener(_onViewTransformChanged);
     _subscribeAll();
+    if (widget.isMapping) {
+      // slam_toolbox takes 2-4s to boot after entering mapping mode; if /map
+      // was subscribed before slam_toolbox advertised it, re-subscribe so
+      // rosbridge binds to the new publisher without reopening the GUI.
+      _mapRetryTimer?.cancel();
+      int tries = 0;
+      _mapRetryTimer = Timer.periodic(const Duration(seconds: 2), (t) {
+        if (!mounted || !widget.isMapping || (_grid != null && !_isPlaceholderGrid)) {
+          t.cancel();
+          return;
+        }
+        tries++;
+        _resubscribeMap();
+        if (tries >= 6) t.cancel();
+      });
+    }
+  }
+
+  void _onActiveMapChanged() {
+    if (!mounted || widget.isMapping) return;
+    final current = widget.mapName ?? ActiveMapController.instance.activeMap;
+    if (current != null && current != _cachedMapName) {
+      clearAndReload(targetMapName: current);
+    }
+  }
+
+  /// Wipes active and cached map pixels and triggers fresh map re-fetch.
+  void clearAndReload({String? targetMapName}) {
+    if (!mounted || widget.isMapping) return;
+    setState(() {
+      _grid = null;
+      _image = null;
+      _path = null;
+      _globalCostmap = null;
+      _localCostmap = null;
+    });
+    _resubscribeMap();
+    _loadNorthYaw();
+    reloadMap(force: true, targetMapName: targetMapName);
+  }
+
+  /// Re-fetches the occupancy grid map from both ROS2 service and SDK HTTP fallback.
+  void reloadMap({bool force = false, String? targetMapName}) {
+    if (!mounted || widget.isMapping) return;
+    _fetchMapViaService(force: force);
+    _fetchMapViaHttp(force: force, targetMapName: targetMapName);
+
+    _mapRetryTimer?.cancel();
+    int retryCount = 0;
+    _mapRetryTimer = Timer.periodic(const Duration(milliseconds: 900), (timer) {
+      if (!mounted || (_grid != null && !_isPlaceholderGrid && !force)) {
+        timer.cancel();
+        return;
+      }
+      retryCount++;
+      _fetchMapViaService(force: force);
+      _fetchMapViaHttp(force: force, targetMapName: targetMapName);
+      if (retryCount >= 6) {
+        timer.cancel();
+      }
+    });
+  }
+
+  void _resubscribeMap() {
+    _mapSub?.unsubscribe();
+    _mapSub = null;
+    _subscribeMap();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (_lastIsDark != null && _lastIsDark != isDark) {
+      _lastIsDark = isDark;
+      if (_cachedIsDark != isDark) {
+        _cachedImage = null;
+      }
+      final currentGrid = _grid;
+      if (currentGrid != null && !_building) {
+        _onGrid(currentGrid);
+      }
+    } else {
+      _lastIsDark = isDark;
+    }
   }
 
   void _subscribeMap() {
@@ -590,8 +890,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     });
   }
 
-  Future<void> _fetchMapViaHttp() async {
-    if (_grid != null && !_isPlaceholderGrid) return;
+  Future<void> _fetchMapViaHttp({bool force = false, String? targetMapName}) async {
+    if (widget.isMapping) return; // In live mapping, ROS2 /map topic is the source of truth; avoid stale HTTP map cache
+    if (!force && _grid != null && !_isPlaceholderGrid) return;
     try {
       final ros2Url = widget.ros2.url?.toString();
       if (ros2Url == null || ros2Url.isEmpty) return;
@@ -602,10 +903,15 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       final httpUri = Uri.parse('http://$host:8090/api/v1/maps/current/info?include_data=1');
       final resp = await http.get(httpUri).timeout(const Duration(seconds: 4));
       if (resp.statusCode != 200 || !mounted) return;
-      if (_grid != null && !_isPlaceholderGrid) return;
+      if (!force && _grid != null && !_isPlaceholderGrid) return;
 
       final dynamic data = jsonDecode(resp.body);
       if (data is! Map || data['loaded'] != true) return;
+      final currentLoaded = data['current'] as String?;
+      if (targetMapName != null && currentLoaded != null && currentLoaded != targetMapName) {
+        // Robot is still in the middle of activating the target map; wait for subsequent retry
+        return;
+      }
       final width = (data['width'] as num?)?.toInt() ?? 0;
       final height = (data['height'] as num?)?.toInt() ?? 0;
       final resolution = (data['resolution'] as num?)?.toDouble() ?? 0.05;
@@ -636,7 +942,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         data: gridData,
       );
 
-      if (mounted && (_grid == null || _isPlaceholderGrid)) {
+      _cachedMapName = currentLoaded ?? targetMapName ?? _cachedMapName;
+      if (mounted) {
         await _onGrid(grid);
       }
     } catch (e) {
@@ -644,8 +951,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     }
   }
 
-  Future<void> _fetchMapViaService() async {
-    if (_grid != null && !_isPlaceholderGrid) return;
+  Future<void> _fetchMapViaService({bool force = false}) async {
+    if (!force && _grid != null && !_isPlaceholderGrid) return;
     try {
       // 1. First query standard Nav2 map server service /map_server/map
       var client = ServiceClient<nav_msgs_srv.GetMap, nav_msgs_srv.GetMapRequest,
@@ -677,11 +984,12 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         client.dispose();
       }
 
-      if (resp != null && mounted && (_grid == null || _isPlaceholderGrid)) {
+      if (resp != null && mounted) {
+        if (!force && _grid != null && !_isPlaceholderGrid) return;
         if (resp.map.info.width > 0 &&
             resp.map.info.height > 0 &&
             resp.map.data.isNotEmpty) {
-          _onGrid(resp.map);
+          await _onGrid(resp.map);
         }
       }
     } catch (e) {
@@ -900,6 +1208,25 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   @override
   void didUpdateWidget(covariant OccupancyGridView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isMapping != oldWidget.isMapping) {
+      _cachedGrid = null;
+      _cachedImage = null;
+      _grid = null;
+      _image = null;
+      _isPlaceholderGrid = false;
+      if (widget.isMapping) {
+        _initMappingPlaceholderGrid();
+      }
+      _resubscribeMap();
+      if (!widget.isMapping) {
+        reloadMap(force: true, targetMapName: widget.mapName);
+      }
+    }
+    if (widget.mapName != oldWidget.mapName && widget.mapName != null) {
+      if (widget.mapName != _cachedMapName) {
+        clearAndReload(targetMapName: widget.mapName);
+      }
+    }
     if (widget.ros2 != oldWidget.ros2) {
       // ConnectionProvider.reconnect() (the app's "Retry" affordance) closes
       // the old Ros2 and swaps in a brand new instance — but this State
@@ -929,6 +1256,18 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     if (widget.initialPose != null &&
         (_pose == null || widget.initialPose != oldWidget.initialPose)) {
       _pose = widget.initialPose;
+    }
+    if (widget.isMapping != oldWidget.isMapping && widget.isMapping) {
+      // Switching into live mapping mode: wipe any previous grid, image, or dock
+      setState(() {
+        _grid = null;
+        _image = null;
+        _dockPose = null;
+        _path = null;
+        _scan = null;
+        _isPlaceholderGrid = false;
+      });
+      _initMappingPlaceholderGrid();
     }
     if (widget.initialPath != oldWidget.initialPath) {
       if (!widget.showPath) {
@@ -1026,7 +1365,20 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       final height = grid.info.height;
       if (width <= 0 || height <= 0) return;
 
+      final isDark = AppThemeController.instance.isDarkMode;
       final pixels = Uint8List(width * height * 4);
+      final unkR = isDark ? 20 : 200;
+      final unkG = isDark ? 26 : 200;
+      final unkB = isDark ? 38 : 200;
+
+      final freeR = isDark ? 30 : 255;
+      final freeG = isDark ? 39 : 255;
+      final freeB = isDark ? 54 : 255;
+
+      final occR = isDark ? 240 : 0;
+      final occG = isDark ? 245 : 0;
+      final occB = isDark ? 250 : 0;
+
       for (var row = 0; row < height; row++) {
         // Grid row 0 is the world-bottom row (increasing row = increasing map
         // Y); image row 0 is conventionally the top. Flip here so the
@@ -1034,13 +1386,19 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         final destRow = height - 1 - row;
         for (var col = 0; col < width; col++) {
           final value = grid.data[row * width + col];
-          final gray =
-              value < 0 ? 200 : (255 * (1 - value / 100)).round().clamp(0, 255);
           final i = (destRow * width + col) * 4;
-          pixels[i] = gray;
-          pixels[i + 1] = gray;
-          pixels[i + 2] = gray;
-          pixels[i + 3] = 255;
+          if (value < 0) {
+            pixels[i] = unkR;
+            pixels[i + 1] = unkG;
+            pixels[i + 2] = unkB;
+            pixels[i + 3] = 255;
+          } else {
+            final t = (value / 100.0).clamp(0.0, 1.0);
+            pixels[i] = (freeR + (occR - freeR) * t).round().clamp(0, 255);
+            pixels[i + 1] = (freeG + (occG - freeG) * t).round().clamp(0, 255);
+            pixels[i + 2] = (freeB + (occB - freeB) * t).round().clamp(0, 255);
+            pixels[i + 3] = 255;
+          }
         }
       }
 
@@ -1093,16 +1451,23 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       if (!widget.isMapping) {
         _cachedGrid = grid;
         _cachedImage = image;
+        _cachedIsDark = isDark;
+        if (widget.mapName != null) {
+          _cachedMapName = widget.mapName;
+        } else if (ActiveMapController.instance.activeMap != null) {
+          _cachedMapName = ActiveMapController.instance.activeMap;
+        }
       }
 
       setState(() {
         _grid = grid;
         _image = image;
       });
-      if (widget.onMapLoaded != null) {
+      if (widget.onMapLoaded != null || widget.onGridChanged != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
             widget.onMapLoaded?.call(grid);
+            widget.onGridChanged?.call(grid);
           }
         });
       }
@@ -1131,22 +1496,23 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       final height = grid.info.height;
       if (width <= 0 || height <= 0) return;
 
-      final color = isGlobal ? AppColors.costmapGlobal : AppColors.costmapLocal;
-      final colorR = (color.r * 255).round().clamp(0, 255);
-      final colorG = (color.g * 255).round().clamp(0, 255);
-      final colorB = (color.b * 255).round().clamp(0, 255);
+      final lut = isGlobal ? _globalCostmapLut : _localCostmapLut;
       final pixels = Uint8List(width * height * 4);
       for (var row = 0; row < height; row++) {
         final destRow = height - 1 - row;
+        final rowOffset = row * width;
+        final destRowOffset = destRow * width;
         for (var col = 0; col < width; col++) {
-          final value = grid.data[row * width + col];
-          final i = (destRow * width + col) * 4;
-          if (value < 0) continue; // leave fully transparent (alpha already 0)
-          final t = (value / 100).clamp(0.0, 1.0);
-          pixels[i] = colorR;
-          pixels[i + 1] = colorG;
-          pixels[i + 2] = colorB;
-          pixels[i + 3] = (t * 160).round().clamp(0, 255);
+          final rawVal = grid.data[rowOffset + col];
+          if (rawVal <= 0) continue; // transparent
+          final lutIdx = (rawVal & 0xFF) * 4;
+          final alpha = lut[lutIdx + 3];
+          if (alpha == 0) continue;
+          final i = (destRowOffset + col) * 4;
+          pixels[i] = lut[lutIdx];
+          pixels[i + 1] = lut[lutIdx + 1];
+          pixels[i + 2] = lut[lutIdx + 2];
+          pixels[i + 3] = alpha;
         }
       }
 
@@ -1163,6 +1529,13 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           _localCostmap = layer;
         }
       });
+      if (isGlobal && widget.onGlobalCostmapChanged != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            widget.onGlobalCostmapChanged?.call(grid);
+          }
+        });
+      }
     } catch (e) {
       debugPrint('Error decoding costmap: $e');
     } finally {
@@ -1187,50 +1560,50 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
 
   /// Places (or re-places) the draft pose — a plain tap, so it coexists
   /// with InteractiveViewer's own pan/zoom recognizer instead of competing
-  /// with it (see the class doc on [posePicking]). Heading starts at 0 and
-  /// is set afterwards by dragging the heading handle, via
-  /// [_updateDraftYaw].
+  /// with it (see the class doc on [posePicking]).
   void _placeDraft(Offset globalPosition) {
     final content = _globalToContent(globalPosition);
     if (content == null) return;
+    final grid = _grid;
+    final currentYaw = widget.draftPoseOverride?.theta ?? _draftYaw;
     setState(() {
       _draftPixel = content;
-      _draftYaw = 0;
+      _draftYaw = currentYaw;
     });
-    _reportDraft();
+    if (grid != null && widget.onDraftPose != null) {
+      final world = _pixelToWorld(grid, content);
+      widget.onDraftPose!(world.dx, world.dy, currentYaw);
+    }
   }
 
   /// Drags the heading handle around the draft marker to set its heading.
-  /// Both the marker's position ([_draftPixel]) and the drag pointer's
+  /// Both the marker's position ([_draftPixel] or [draftPoseOverride]) and the drag pointer's
   /// current position are converted into the same content-pixel space (via
-  /// [_globalToContent]) and compared directly there — no need to know
-  /// where the handle itself is currently drawn on screen at all, which is
-  /// otherwise a surprisingly loaded question once `CompositedTransform*`
-  /// (see [_handleLink]) is what's actually placing it. Ignored within a
-  /// small dead zone right at the marker so a barely-moved touch doesn't
-  /// snap the heading to whatever arbitrary angle a few stray pixels
-  /// imply — sized in content pixels scaled by the current zoom so the
-  /// dead zone reads as a constant ~6 screen px regardless of zoom level,
-  /// same intent as [_OccupancyGridPainter.markerScale].
+  /// [_globalToContent]) and compared directly there.
   void _updateDraftYaw(Offset globalPosition) {
-    final origin = _draftPixel;
+    final grid = _grid;
+    if (grid == null) return;
+    final origin = (widget.draftPoseOverride != null)
+        ? _worldToPixel(grid, widget.draftPoseOverride!.x, widget.draftPoseOverride!.y)
+        : _draftPixel;
     final content = _globalToContent(globalPosition);
     if (origin == null || content == null) return;
     final v = content - origin;
     final viewScale = _controller.value.getMaxScaleOnAxis();
     final deadZone = 6.0 / (viewScale > 0 ? viewScale : 1.0);
     if (v.distance < deadZone) return;
-    setState(() => _draftYaw = atan2(-v.dy, v.dx));
-    _reportDraft();
+    final newYaw = atan2(-v.dy, v.dx);
+    setState(() => _draftYaw = newYaw);
+    final world = _pixelToWorld(grid, origin);
+    widget.onDraftPose?.call(world.dx, world.dy, newYaw);
   }
 
-  void _reportDraft() {
+  void _handleMapLongPress(Offset globalPosition) {
     final grid = _grid;
-    final origin = _draftPixel;
-    final callback = widget.onDraftPose;
-    if (grid == null || origin == null || callback == null) return;
-    final world = _pixelToWorld(grid, origin);
-    callback(world.dx, world.dy, _draftYaw);
+    final contentPoint = _globalToContent(globalPosition);
+    if (grid == null || contentPoint == null) return;
+    final tapWorld = _pixelToWorld(grid, contentPoint);
+    widget.onMapLongPressWorld?.call(tapWorld);
   }
 
   void _onViewTransformChanged() {
@@ -1245,36 +1618,103 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   /// [showRobot] specifically (not just "pose is null") so it never appears
   /// on views that never asked for a robot marker in the first place (e.g.
   /// Maps List's thumbnail, which passes showRobot: false).
+  Widget _withNewsCompass(Widget child) {
+    final baseNorthYaw = widget.northYawRad ?? _fetchedNorthYawRad ?? (pi / 2);
+    final effectiveNorthYaw = baseNorthYaw - _viewRotationRad;
+    final rotatedDeg = (_viewRotationRad * 180 / pi) % 360;
+    final isRotated = _viewRotationRad.abs() > 0.02;
+    return Stack(
+      children: [
+        child,
+        Align(
+          alignment: widget.newsCompassAlignment,
+          child: Padding(
+            padding: widget.newsCompassMargin,
+            child: Tooltip(
+              message: widget.interactive
+                  ? 'Drag compass or right-drag map to rotate • Tap to reset North'
+                  : 'Compass directions',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.interactive && isRotated
+                    ? () => setState(() => _viewRotationRad = 0.0)
+                    : null,
+                onPanUpdate: widget.interactive
+                    ? (d) => setState(() {
+                          _viewRotationRad += d.delta.dx * 0.02;
+                        })
+                    : null,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    NewsCompassBadge(northYawRad: effectiveNorthYaw),
+                    if (widget.interactive && isRotated)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.of(context)
+                                .surface
+                                .withValues(alpha: 0.9),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.of(context).border,
+                            ),
+                          ),
+                          child: Text(
+                            '${rotatedDeg.round()}° ↺',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.of(context).textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _withLocalizationBadge(Widget child) {
+    final withCompass = _withNewsCompass(child);
     if (!widget.showRobot ||
         !widget.showLocalizationBadge ||
         widget.isMapping ||
         _effectivePose != null) {
-      return child;
+      return withCompass;
     }
+    final colors = AppColors.of(context);
     return Stack(
       children: [
-        child,
+        withCompass,
         Positioned(
           left: AppSpacing.sm,
           top: AppSpacing.sm,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: AppColors.surface.withValues(alpha: 0.92),
+              color: colors.surface.withValues(alpha: 0.92),
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: AppColors.border),
+              border: Border.all(color: colors.border),
             ),
-            child: const Row(
+            child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(Icons.location_off_rounded,
-                    size: 12, color: AppColors.textSecondary),
-                SizedBox(width: 4),
+                    size: 12, color: colors.textSecondary),
+                const SizedBox(width: 4),
                 Text('Not localized',
                     style: TextStyle(
                         fontSize: 11,
-                        color: AppColors.textSecondary,
+                        color: colors.textSecondary,
                         fontWeight: FontWeight.w600)),
               ],
             ),
@@ -1458,6 +1898,58 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         }
       }
     }
+
+    final rn = widget.roadNetwork;
+    if (rn != null && (widget.roadNetworkEditorMode || widget.onRoadNodeTap != null || widget.onRoadEdgeTap != null)) {
+      final viewScale = _controller.value.getMaxScaleOnAxis();
+      final effectiveScale = viewScale > 0 ? viewScale : 1.0;
+
+      // 1. Check if tap hit a node (tolerance ~26px screen)
+      RoadNode? tappedNode;
+      double minNodeDist = double.infinity;
+      for (final node in rn.nodes) {
+        final nodePx = _worldToPixel(grid, node.x, node.y);
+        final dist = (nodePx - contentPoint).distance * effectiveScale;
+        if (dist <= 26.0 && dist < minNodeDist) {
+          minNodeDist = dist;
+          tappedNode = node;
+        }
+      }
+      if (tappedNode != null) {
+        widget.onRoadNodeTap?.call(tappedNode);
+        return;
+      }
+
+      // 2. Check if tap hit an edge (tolerance ~22px screen)
+      final nMap = rn.nodeMap;
+      RoadEdge? tappedEdge;
+      double minEdgeDist = double.infinity;
+      for (final edge in rn.edges) {
+        final start = nMap[edge.startId];
+        final end = nMap[edge.endId];
+        if (start == null || end == null) continue;
+        final p1 = _worldToPixel(grid, start.x, start.y);
+        final p2 = _worldToPixel(grid, end.x, end.y);
+        final seg = p2 - p1;
+        final lenSq = seg.dx * seg.dx + seg.dy * seg.dy;
+        if (lenSq > 0) {
+          final t = ((contentPoint.dx - p1.dx) * seg.dx + (contentPoint.dy - p1.dy) * seg.dy) / lenSq;
+          if (t >= 0.05 && t <= 0.95) {
+            final proj = p1 + seg * t;
+            final edgeDist = (proj - contentPoint).distance * effectiveScale;
+            if (edgeDist <= 22.0 && edgeDist < minEdgeDist) {
+              minEdgeDist = edgeDist;
+              tappedEdge = edge;
+            }
+          }
+        }
+      }
+      if (tappedEdge != null) {
+        widget.onRoadEdgeTap?.call(tappedEdge);
+        return;
+      }
+    }
+
     const toleranceMeters = 0.6;
 
 
@@ -1471,20 +1963,23 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       }
     }
 
-    Map<String, dynamic>? nearestLocation;
-    double? locDist;
-    if (widget.onLocationTap != null) {
-      for (final loc in widget.locations) {
-        if (loc['x'] is! num || loc['y'] is! num) continue;
-        final dx = (loc['x'] as num).toDouble() - tapWorld.dx;
-        final dy = (loc['y'] as num).toDouble() - tapWorld.dy;
-        final dist = sqrt(dx * dx + dy * dy);
-        if (dist < toleranceMeters && (locDist == null || dist < locDist)) {
-          locDist = dist;
-          nearestLocation = loc;
+    // In road network editor mode, do NOT trigger location navigation or dock popups.
+    // Road network actions (placing nodes, selecting, connecting) take strict priority.
+    if (!widget.roadNetworkEditorMode && !widget.isPlacingRoadNode) {
+      Map<String, dynamic>? nearestLocation;
+      double? locDist;
+      if (widget.onLocationTap != null) {
+        for (final loc in widget.locations) {
+          if (loc['x'] is! num || loc['y'] is! num) continue;
+          final dx = (loc['x'] as num).toDouble() - tapWorld.dx;
+          final dy = (loc['y'] as num).toDouble() - tapWorld.dy;
+          final dist = sqrt(dx * dx + dy * dy);
+          if (dist < toleranceMeters && (locDist == null || dist < locDist)) {
+            locDist = dist;
+            nearestLocation = loc;
+          }
         }
       }
-    }
 
     FleetProvider? fleet;
     try {
@@ -1511,11 +2006,19 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       widget.onDockTap!();
       return;
     }
-    if (nearestLocation != null) widget.onLocationTap!(nearestLocation);
+    if (nearestLocation != null) {
+      widget.onLocationTap!(nearestLocation);
+      return;
+    }
+    }
+    widget.onMapClickWorld?.call(tapWorld);
   }
 
   @override
   void dispose() {
+    OccupancyGridView._activeInstances.remove(this);
+    ActiveMapController.instance.removeListener(_onActiveMapChanged);
+    _mapRetryTimer?.cancel();
     _mapSub?.unsubscribe();
     _poseSub?.unsubscribe();
     _dockSub?.unsubscribe();
@@ -1556,6 +2059,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     } catch (_) {}
     final effectiveFleetRobots = widget.fleetRobots ?? (fleet != null && fleet.isFleetMode ? fleet.robots : null);
     final effectiveSelectedRobotId = widget.selectedFleetRobotId ?? fleet?.selectedRobotId;
+    final colors = AppColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     // Builds the painted map for a given marker counter-scale — a function
     // rather than a single built-once widget, because the right
@@ -1564,47 +2069,63 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // [trackRenderBox] wraps the CustomPaint in [_RenderBoxReporter] so
     // [_contentRenderBox] can capture the real RenderBox for [_globalToContent].
     Widget contentFor(double markerScale, {bool trackRenderBox = false}) {
-      final paint = CustomPaint(
-        size: Size(image.width.toDouble(), image.height.toDouble()),
-        painter: _OccupancyGridPainter(
-          image: image,
-          grid: grid,
-          pose: widget.showRobot ? (_effectivePose ?? widget.initialPose) : null,
-          fleetRobots: effectiveFleetRobots,
-          selectedFleetRobotId: effectiveSelectedRobotId,
-          dockPose:
-              (widget.showDock && showOverlays && !widget.dockEditorMode) ? _resolvedDockPose : null,
-          standoffPose:
-              (widget.showDock && showOverlays && !widget.dockEditorMode) ? widget.standoffPoseOverride : null,
-          path: (widget.showPath && showOverlays)
-              ? (_path ?? widget.initialPath)
-              : null,
-          globalCostmap: (widget.showGlobalCostmap && showOverlays)
-              ? _globalCostmap
-              : null,
-          localCostmap: (widget.showLocalCostmap && showOverlays)
-              ? _localCostmap
-              : null,
-          mapOdomTransform: _mapOdomTransform,
-          locations: showOverlays ? widget.locations : const [],
-          showWaypointRoute: widget.showWaypointRoute,
-          draftPixel: widget.posePicking ? effectiveDraftPixel : null,
-          draftYaw: effectiveDraftYaw,
-          markerScale: markerScale,
-          scan: (widget.showLaserScan && showOverlays) ? _scan : null,
-          dockEditorMode: widget.dockEditorMode,
-          dockEditorDockPoint: widget.dockEditorDockPoint,
-          dockEditorStandoffPoint: widget.dockEditorStandoffPoint,
-          dockEditorActiveIndex: widget.dockEditorActiveIndex,
-          zones: (widget.showZones && showOverlays) ? widget.zones : const [],
-          zoneEditorMode: widget.zoneEditorMode,
-          selectedZoneId: widget.selectedZoneId,
-          activeZoneVertexIndex:
-              widget.activeZoneVertexIndex ?? _draggingVertexIndex,
-          drawingLaneMode: widget.drawingLaneMode,
-          laneDraftPoints: widget.laneDraftPoints,
-          laneDraftWidth: widget.laneDraftWidth,
-          mouseHoverWorld: widget.mouseHoverWorld,
+      final paint = RepaintBoundary(
+        child: CustomPaint(
+          isComplex: true,
+          willChange: true,
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          painter: _OccupancyGridPainter(
+            image: image,
+            grid: grid,
+            isDark: isDark,
+            pose: widget.showRobot ? (_effectivePose ?? widget.initialPose) : null,
+            fleetRobots: effectiveFleetRobots,
+            selectedFleetRobotId: effectiveSelectedRobotId,
+            dockPose:
+                (widget.showDock && showOverlays && !widget.dockEditorMode) ? _resolvedDockPose : null,
+            standoffPose:
+                (widget.showDock && showOverlays && !widget.dockEditorMode) ? widget.standoffPoseOverride : null,
+            path: (widget.showPath && showOverlays)
+                ? (_path ?? widget.initialPath)
+                : null,
+            globalCostmap: (widget.showGlobalCostmap && showOverlays)
+                ? _globalCostmap
+                : null,
+            localCostmap: (widget.showLocalCostmap && showOverlays)
+                ? _localCostmap
+                : null,
+            mapOdomTransform: _mapOdomTransform,
+            locations: showOverlays ? widget.locations : const [],
+            showWaypointRoute: widget.showWaypointRoute,
+            draftPixel: widget.posePicking ? effectiveDraftPixel : null,
+            draftYaw: effectiveDraftYaw,
+            markerScale: markerScale,
+            scan: (widget.showLaserScan && showOverlays) ? _scan : null,
+            dockEditorMode: widget.dockEditorMode,
+            dockEditorDockPoint: widget.dockEditorDockPoint,
+            dockEditorStandoffPoint: widget.dockEditorStandoffPoint,
+            dockEditorActiveIndex: widget.dockEditorActiveIndex,
+            zones: (widget.showZones && showOverlays) ? widget.zones : const [],
+            zoneEditorMode: widget.zoneEditorMode,
+            selectedZoneId: widget.selectedZoneId,
+            activeZoneVertexIndex:
+                widget.activeZoneVertexIndex ?? _draggingVertexIndex,
+            drawingLaneMode: widget.drawingLaneMode,
+            laneDraftPoints: widget.laneDraftPoints,
+            laneDraftWidth: widget.laneDraftWidth,
+            mouseHoverWorld: widget.mouseHoverWorld,
+            roadNetwork: (widget.showRoadNetwork && showOverlays) ? widget.roadNetwork : null,
+            showRoadNetwork: widget.showRoadNetwork && showOverlays,
+            roadNetworkEditorMode: widget.roadNetworkEditorMode,
+            selectedRoadNodeId: widget.selectedRoadNodeId ?? _draggingRoadNodeId,
+            selectedRoadEdgeId: widget.selectedRoadEdgeId,
+            draftMarkerColor: widget.draftMarkerColor,
+            robotRadius: widget.robotRadius,
+            canvasRotationRad: -(widget.isMapping
+                    ? (widget.slamAnchorYawRad ?? 0.0)
+                    : 0.0) +
+                _viewRotationRad,
+          ),
         ),
       );
       if (trackRenderBox) {
@@ -1644,34 +2165,58 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
                 -handleScreenDistance * markerScale * sin(effectiveDraftYaw),
               );
 
-      return SizedBox.expand(
-        child: Stack(
+      return ColoredBox(
+        color: colors.background,
+        child: SizedBox.expand(
+        child: _withNewsCompass(Stack(
           children: [
             // Wraps (rather than nests inside) InteractiveViewer so the tap
             // recognizer doesn't compete with its own pan/zoom recognizer —
             // see the class doc on [posePicking].
-            GestureDetector(
-              onTapUp: (details) => _placeDraft(details.globalPosition),
-              child: InteractiveViewer(
-                transformationController: _controller,
-                minScale: 0.02,
-                maxScale: 10,
-                boundaryMargin: const EdgeInsets.all(double.infinity),
-                constrained: false,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    contentFor(markerScale, trackRenderBox: true),
-                    if (handleContentPos != null)
-                      Positioned(
-                        left: handleContentPos.dx,
-                        top: handleContentPos.dy,
-                        child: CompositedTransformTarget(
-                          link: _handleLink,
-                          child: const SizedBox.shrink(),
-                        ),
-                      ),
-                  ],
+            Listener(
+              onPointerMove: (ev) {
+                if ((ev.buttons & kSecondaryMouseButton) != 0) {
+                  setState(() => _viewRotationRad += ev.delta.dx * 0.008);
+                }
+              },
+              child: GestureDetector(
+                onTapUp: (details) => _placeDraft(details.globalPosition),
+                onLongPressStart: widget.onMapLongPressWorld != null
+                    ? (details) => _handleMapLongPress(details.globalPosition)
+                    : null,
+                child: InteractiveViewer(
+                  transformationController: _controller,
+                  minScale: 0.02,
+                  maxScale: 10,
+                  boundaryMargin: const EdgeInsets.all(double.infinity),
+                  constrained: false,
+                  onInteractionStart: (_) =>
+                      _gestureStartRotationRad = _viewRotationRad,
+                  onInteractionUpdate: (details) {
+                    if (details.pointerCount >= 2 && details.rotation != 0.0) {
+                      setState(() => _viewRotationRad =
+                          _gestureStartRotationRad + details.rotation);
+                    }
+                  },
+                  child: Transform.rotate(
+                    angle: -(widget.isMapping ? (widget.slamAnchorYawRad ?? 0.0) : 0.0) +
+                        _viewRotationRad,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        contentFor(markerScale, trackRenderBox: true),
+                        if (handleContentPos != null)
+                          Positioned(
+                            left: handleContentPos.dx,
+                            top: handleContentPos.dy,
+                            child: CompositedTransformTarget(
+                              link: _handleLink,
+                              child: const SizedBox.shrink(),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -1722,8 +2267,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
                 ),
               ),
           ],
-        ),
-      );
+        )),
+      ));
     }
 
     // Fades in once, the moment the first grid decodes — the map "arrives"
@@ -1740,15 +2285,55 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       // legible on-screen size instead of growing with the map.
       final viewScale = _controller.value.getMaxScaleOnAxis();
       final markerScale = 1 / (viewScale <= 0 ? 1.0 : viewScale);
-      final viewer = InteractiveViewer(
-        transformationController: _controller,
-        panEnabled: _draggingVertexIndex == null,
-        scaleEnabled: _draggingVertexIndex == null,
-        minScale: 0.02,
-        maxScale: 10,
-        boundaryMargin: const EdgeInsets.all(double.infinity),
-        constrained: false,
-        child: revealedFor(markerScale, trackRenderBox: true),
+
+      final selectedRoadNode = (widget.roadNetworkEditorMode && widget.selectedRoadNodeId != null)
+          ? widget.roadNetwork?.nodeMap[widget.selectedRoadNodeId]
+          : null;
+      final roadNodeContentPos = (selectedRoadNode != null && _grid != null)
+          ? _worldToPixel(_grid!, selectedRoadNode.x, selectedRoadNode.y)
+          : null;
+
+      final viewer = Listener(
+        onPointerMove: (ev) {
+          if ((ev.buttons & kSecondaryMouseButton) != 0) {
+            setState(() => _viewRotationRad += ev.delta.dx * 0.008);
+          }
+        },
+        child: InteractiveViewer(
+          transformationController: _controller,
+          panEnabled: _draggingVertexIndex == null && _draggingRoadNodeId == null,
+          scaleEnabled: _draggingVertexIndex == null && _draggingRoadNodeId == null,
+          minScale: 0.02,
+          maxScale: 10,
+          boundaryMargin: const EdgeInsets.all(double.infinity),
+          constrained: false,
+          onInteractionStart: (_) => _gestureStartRotationRad = _viewRotationRad,
+          onInteractionUpdate: (details) {
+            if (details.pointerCount >= 2 && details.rotation != 0.0) {
+              setState(() => _viewRotationRad =
+                  _gestureStartRotationRad + details.rotation);
+            }
+          },
+          child: Transform.rotate(
+            angle: -(widget.isMapping ? (widget.slamAnchorYawRad ?? 0.0) : 0.0) +
+                _viewRotationRad,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                revealedFor(markerScale, trackRenderBox: true),
+                if (roadNodeContentPos != null)
+                  Positioned(
+                    left: roadNodeContentPos.dx,
+                    top: roadNodeContentPos.dy,
+                    child: CompositedTransformTarget(
+                      link: _roadNodeLink,
+                      child: const SizedBox.shrink(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       );
 
       Widget activeChild = viewer;
@@ -1799,7 +2384,53 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
               widget.onZoneVertexMoveEnd?.call();
             }
           },
-          child: viewer,
+          child: activeChild,
+        );
+      }
+
+      if (roadNodeContentPos != null && selectedRoadNode != null) {
+        activeChild = Stack(
+          children: [
+            activeChild,
+            CompositedTransformFollower(
+              link: _roadNodeLink,
+              targetAnchor: Alignment.center,
+              followerAnchor: Alignment.center,
+              showWhenUnlinked: false,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.onRoadNodeTap?.call(selectedRoadNode),
+                onPanStart: (details) {
+                  setState(() => _draggingRoadNodeId = selectedRoadNode.id);
+                },
+                onPanUpdate: (details) {
+                  if (_grid == null) return;
+                  final contentPoint = _globalToContent(details.globalPosition);
+                  if (contentPoint == null) return;
+                  final world = _pixelToWorld(_grid!, contentPoint);
+                  widget.onRoadNodeMoved?.call(selectedRoadNode.id, world.dx, world.dy);
+                },
+                onPanEnd: (_) {
+                  setState(() => _draggingRoadNodeId = null);
+                  widget.onRoadNodeMoveEnd?.call();
+                },
+                onPanCancel: () {
+                  setState(() => _draggingRoadNodeId = null);
+                  widget.onRoadNodeMoveEnd?.call();
+                },
+                child: MouseRegion(
+                  cursor: _draggingRoadNodeId != null
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.grab,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    color: Colors.transparent,
+                  ),
+                ),
+              ),
+            ),
+          ],
         );
       }
 
@@ -1850,14 +2481,31 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           widget.onDockTap != null ||
           widget.dockEditorMode ||
           widget.zoneEditorMode ||
-          widget.onZoneTap != null) {
+          widget.onZoneTap != null ||
+          widget.roadNetworkEditorMode ||
+          widget.onRoadNodeTap != null ||
+          widget.onRoadEdgeTap != null ||
+          widget.onMapClickWorld != null ||
+          widget.onMapLongPressWorld != null) {
         activeWidget = GestureDetector(
           onTapUp: (details) => _handleMapTap(details.globalPosition),
+          onLongPressStart: widget.onMapLongPressWorld != null
+              ? (details) => _handleMapLongPress(details.globalPosition)
+              : null,
           child: activeChild,
         );
       }
 
-      return _withLocalizationBadge(LayoutBuilder(
+      if (widget.roadNetworkEditorMode && widget.isPlacingRoadNode) {
+        activeWidget = MouseRegion(
+          cursor: SystemMouseCursors.precise,
+          child: activeWidget,
+        );
+      }
+
+      return ColoredBox(
+        color: colors.background,
+        child: _withLocalizationBadge(LayoutBuilder(
         builder: (context, constraints) {
           final viewport = constraints.biggest;
           if (viewport.isFinite &&
@@ -1881,7 +2529,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           }
           return activeWidget;
         },
-      ));
+      )));
     }
 
 
@@ -1901,7 +2549,9 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     // that: it fits both axes and never crops, because the thing that has
     // to stay visible there is every pin along the route, not the robot —
     // which may not even be near any of them.
-    return _withLocalizationBadge(LayoutBuilder(
+    return ColoredBox(
+      color: colors.background,
+      child: _withLocalizationBadge(LayoutBuilder(
       builder: (context, constraints) {
         final viewport = constraints.biggest;
         if (!viewport.isFinite || grid.info.width <= 0) {
@@ -1967,7 +2617,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
           ),
         );
       },
-    ));
+    )));
   }
 }
 
@@ -2013,10 +2663,35 @@ class _OccupancyGridPainter extends CustomPainter {
     this.laneDraftPoints = const [],
     this.laneDraftWidth = 1.2,
     this.mouseHoverWorld,
+    this.isDark = false,
+    this.roadNetwork,
+    this.showRoadNetwork = true,
+    this.roadNetworkEditorMode = false,
+    this.selectedRoadNodeId,
+    this.selectedRoadEdgeId,
+    this.draftMarkerColor,
+    this.robotRadius = GoalPoseValidator.robotRadiusMeters,
+    this.canvasRotationRad = 0.0,
   });
 
   final ui.Image image;
   final nav_msgs.OccupancyGrid grid;
+  final bool isDark;
+  final double robotRadius;
+  final double canvasRotationRad;
+
+  void _paintUpright(Canvas canvas, Offset pivot, VoidCallback draw) {
+    if (canvasRotationRad.abs() > 1e-6) {
+      canvas.save();
+      canvas.translate(pivot.dx, pivot.dy);
+      canvas.rotate(-canvasRotationRad);
+      canvas.translate(-pivot.dx, -pivot.dy);
+      draw();
+      canvas.restore();
+    } else {
+      draw();
+    }
+  }
   final geometry_msgs.PoseWithCovarianceStamped? pose;
   final List<FleetRobotInfo>? fleetRobots;
   final String? selectedFleetRobotId;
@@ -2044,6 +2719,12 @@ class _OccupancyGridPainter extends CustomPainter {
   final List<Offset> laneDraftPoints;
   final double laneDraftWidth;
   final Offset? mouseHoverWorld;
+  final RoadNetwork? roadNetwork;
+  final bool showRoadNetwork;
+  final bool roadNetworkEditorMode;
+  final int? selectedRoadNodeId;
+  final int? selectedRoadEdgeId;
+  final Color? draftMarkerColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2062,21 +2743,27 @@ class _OccupancyGridPainter extends CustomPainter {
     if (showWaypointRoute) _drawWaypointRoute(canvas);
     if (zones.isNotEmpty) _drawZones(canvas);
     if (drawingLaneMode) _drawLaneDraft(canvas);
+    if (showRoadNetwork && roadNetwork != null) _drawRoadNetwork(canvas);
 
 
     for (final loc in locations) {
       if (loc['x'] is! num || loc['y'] is! num) continue;
+      final type = loc['type'] as String?;
       final name = loc['name'] as String? ?? '';
-      final isCharger = loc['isCharger'] == true || loc['type'] == 'charger';
-      final isParking = loc['isParking'] == true || loc['type'] == 'parking';
-      final isHolding = loc['isHolding'] == true || loc['type'] == 'holding';
-      final isStandoff = loc['type'] == 'standoff' || name.endsWith('_standoff');
+      if ((dockPose != null || dockEditorMode) &&
+          (type == 'dock' || name == 'Charging Dock' || name == 'Dock Standoff')) {
+        continue;
+      }
+      final isCharger = loc['isCharger'] == true || type == 'charger';
+      final isParking = loc['isParking'] == true || type == 'parking';
+      final isHolding = loc['isHolding'] == true || type == 'holding';
+      final isStandoff = type == 'standoff' || name.endsWith('_standoff');
 
       // Do NOT show structural wall or door vertices as waypoints on the 2D map cockpit view
       final isStructural = name.startsWith('wall_v_') ||
           name.startsWith('door_v_') ||
-          loc['type'] == 'wall' ||
-          loc['type'] == 'door' ||
+          type == 'wall' ||
+          type == 'door' ||
           (name.toLowerCase().startsWith('wall_') && !isCharger && !isParking && !isHolding) ||
           (name.toLowerCase().startsWith('door_') && !isCharger && !isParking && !isHolding);
       if (isStructural || (name.isEmpty && !isCharger && !isParking && !isHolding)) {
@@ -2148,6 +2835,55 @@ class _OccupancyGridPainter extends CustomPainter {
       final dockHeading = atan2(dy, dx);
       final standoffHeading = atan2(-dy, -dx);
 
+      // Draw Dock Safety Lock Zone ([-0.35, 0.60] x [-0.70, 0.70] around dock)
+      if (!dockEditorMode) {
+        final cH = cos(dockHeading);
+        final sH = sin(dockHeading);
+        Offset relToPx(double xr, double yr) => _worldToPixel(
+              grid,
+              dockPt.x + xr * cH - yr * sH,
+              dockPt.y + xr * sH + yr * cH,
+            );
+        final zonePath = Path()
+          ..moveTo(relToPx(-0.35, -0.70).dx, relToPx(-0.35, -0.70).dy)
+          ..lineTo(relToPx(0.60, -0.70).dx, relToPx(0.60, -0.70).dy)
+          ..lineTo(relToPx(0.60, 0.70).dx, relToPx(0.60, 0.70).dy)
+          ..lineTo(relToPx(-0.35, 0.70).dx, relToPx(-0.35, 0.70).dy)
+          ..close();
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFF97316).withValues(alpha: 0.14)
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFEA580C).withValues(alpha: 0.80)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6 * markerScale,
+        );
+        final labelCenter = relToPx(0.125, 0.0);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: 'DOCK ZONE',
+            style: TextStyle(
+              color: const Color(0xFFEA580C),
+              fontSize: 8.5 * markerScale,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        _paintUpright(canvas, labelCenter, () {
+          tp.paint(
+            canvas,
+            labelCenter - Offset(tp.width / 2, tp.height / 2),
+          );
+        });
+      }
+
       // Connecting guide line
       final linePaint = Paint()
         ..color = AppColors.stateDocking.withValues(alpha: 0.70)
@@ -2197,13 +2933,17 @@ class _OccupancyGridPainter extends CustomPainter {
       final center =
           _worldToPixel(grid, p.pose.pose.position.x, p.pose.pose.position.y);
       final yaw = _yawOf(p.pose.pose.orientation);
+      _drawRobotFootprint(canvas, center, yaw, grid.info.resolution);
       _drawRobotMarker(canvas, center, yaw, AppColors.primary,
           sizeScale: markerScale);
     }
 
     final draft = draftPixel;
     if (draft != null) {
-      _drawPickerMarker(canvas, draft, draftYaw, AppColors.accent,
+      _drawRobotFootprint(canvas, draft, draftYaw, grid.info.resolution,
+          color: draftMarkerColor ?? AppColors.accent);
+      _drawPickerMarker(
+          canvas, draft, draftYaw, draftMarkerColor ?? AppColors.accent,
           sizeScale: markerScale);
     }
 
@@ -2505,6 +3245,159 @@ class _OccupancyGridPainter extends CustomPainter {
     }
   }
 
+  void _drawRoadNetwork(Canvas canvas) {
+    final rn = roadNetwork;
+    if (rn == null || rn.nodes.isEmpty) return;
+    final nMap = rn.nodeMap;
+
+    // 1. Draw Edges
+    for (final edge in rn.edges) {
+      final start = nMap[edge.startId];
+      final end = nMap[edge.endId];
+      if (start == null || end == null) continue;
+
+      final p1 = _worldToPixel(grid, start.x, start.y);
+      final p2 = _worldToPixel(grid, end.x, end.y);
+      final isEdgeSelected = edge.id == selectedRoadEdgeId;
+
+      final edgePaint = Paint()
+        ..color = isEdgeSelected
+            ? const Color(0xFFF59E0B)
+            : const Color(0xFF10B981)
+        ..strokeWidth = (isEdgeSelected ? 3.5 : 2.2) * markerScale
+        ..style = PaintingStyle.stroke;
+
+      canvas.drawLine(p1, p2, edgePaint);
+
+      // Arrow along edge
+      final diff = p2 - p1;
+      final dist = diff.distance;
+      if (dist > 18.0 * markerScale) {
+        final dir = diff / dist;
+        final mid = p1 + diff * 0.5;
+        _drawEdgeArrow(canvas, mid, dir, edgePaint.color, markerScale);
+        if (edge.bidirectional && dist > 36.0 * markerScale) {
+          final revMid = p1 + diff * 0.32;
+          _drawEdgeArrow(canvas, revMid, -dir, edgePaint.color, markerScale);
+        }
+      }
+
+      // Speed limit badge if defined
+      if (edge.speedLimit != null) {
+        final mid = p1 + diff * 0.5;
+        final normal = Offset(-diff.dy, diff.dx) / (dist > 0 ? dist : 1.0);
+        final tagPos = mid + normal * (8.0 * markerScale);
+        _drawSmallBadge(canvas, tagPos, '${edge.speedLimit!.toStringAsFixed(1)}m/s', markerScale);
+      }
+    }
+
+    // 2. Draw Nodes
+    for (final node in rn.nodes) {
+      final pos = _worldToPixel(grid, node.x, node.y);
+      final isNodeSelected = node.id == selectedRoadNodeId;
+      final radius = (isNodeSelected ? 9.5 : 7.5) * markerScale;
+
+      // Glow / outer halo if selected
+      if (isNodeSelected) {
+        canvas.drawCircle(
+          pos,
+          radius + 4.0 * markerScale,
+          Paint()..color = const Color(0xFFF59E0B).withValues(alpha: 0.4),
+        );
+      }
+
+      // Outer border circle
+      final outerPaint = Paint()
+        ..color = isNodeSelected ? const Color(0xFFF59E0B) : const Color(0xFF10B981)
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(pos, radius + 1.8 * markerScale, outerPaint);
+
+      // Dark fill
+      final innerPaint = Paint()
+        ..color = isDark ? const Color(0xFF0F172A) : Colors.white
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(pos, radius, innerPaint);
+
+      _paintUpright(canvas, pos, () {
+        // Node ID
+        final tp = TextPainter(
+          text: TextSpan(
+            text: '${node.id}',
+            style: TextStyle(
+              color: isDark ? Colors.white : Colors.black87,
+              fontSize: (radius * 1.05).clamp(6.0, 14.0),
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+
+        // Node label
+        if (node.name.isNotEmpty && node.name != 'Node ${node.id}') {
+          final labelTp = TextPainter(
+            text: TextSpan(
+              text: node.name,
+              style: TextStyle(
+                color: isDark ? Colors.white : Colors.black87,
+                fontSize: (9.5 * markerScale).clamp(8.0, 13.0),
+                fontWeight: isNodeSelected ? FontWeight.w700 : FontWeight.w500,
+                backgroundColor: isDark
+                    ? Colors.black.withValues(alpha: 0.65)
+                    : Colors.white.withValues(alpha: 0.8),
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          labelTp.paint(canvas, Offset(pos.dx - labelTp.width / 2, pos.dy + radius + 3.0 * markerScale));
+        }
+      });
+    }
+  }
+
+  void _drawEdgeArrow(Canvas canvas, Offset pos, Offset dir, Color color, double scale) {
+    final arrowLength = 7.0 * scale;
+    final arrowWidth = 3.8 * scale;
+    final normal = Offset(-dir.dy, dir.dx);
+
+    final tip = pos + dir * (arrowLength * 0.5);
+    final base1 = pos - dir * (arrowLength * 0.5) + normal * arrowWidth;
+    final base2 = pos - dir * (arrowLength * 0.5) - normal * arrowWidth;
+
+    final path = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(base1.dx, base1.dy)
+      ..lineTo(base2.dx, base2.dy)
+      ..close();
+
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    canvas.drawPath(path, paint);
+  }
+
+  void _drawSmallBadge(Canvas canvas, Offset pos, String text, double scale) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: (8.0 * scale).clamp(6.0, 11.0),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromCenter(center: pos, width: tp.width + 6.0 * scale, height: tp.height + 4.0 * scale),
+      Radius.circular(3.0 * scale),
+    );
+    final bgPaint = Paint()..color = const Color(0xFF1E293B).withValues(alpha: 0.85);
+    canvas.drawRRect(rrect, bgPaint);
+    tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+  }
+
   void _drawLaneDraft(Canvas canvas) {
     final points = List<Offset>.from(laneDraftPoints);
     if (mouseHoverWorld != null) {
@@ -2686,6 +3579,55 @@ class _OccupancyGridPainter extends CustomPainter {
       final dockHeading = atan2(dy, dx);
       final standoffHeading = atan2(-dy, -dx);
 
+      // Draw Dock Safety Lock Zone ([-0.35, 0.60] x [-0.70, 0.70] around dock)
+      if (!dockEditorMode) {
+        final cH = cos(dockHeading);
+        final sH = sin(dockHeading);
+        Offset relToPx(double xr, double yr) => _worldToPixel(
+              grid,
+              dockPt.x + xr * cH - yr * sH,
+              dockPt.y + xr * sH + yr * cH,
+            );
+        final zonePath = Path()
+          ..moveTo(relToPx(-0.35, -0.70).dx, relToPx(-0.35, -0.70).dy)
+          ..lineTo(relToPx(0.60, -0.70).dx, relToPx(0.60, -0.70).dy)
+          ..lineTo(relToPx(0.60, 0.70).dx, relToPx(0.60, 0.70).dy)
+          ..lineTo(relToPx(-0.35, 0.70).dx, relToPx(-0.35, 0.70).dy)
+          ..close();
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFF97316).withValues(alpha: 0.14)
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawPath(
+          zonePath,
+          Paint()
+            ..color = const Color(0xFFEA580C).withValues(alpha: 0.80)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6 * markerScale,
+        );
+        final labelCenter = relToPx(0.125, 0.0);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: 'DOCK ZONE',
+            style: TextStyle(
+              color: const Color(0xFFEA580C),
+              fontSize: 8.5 * markerScale,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.4,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        _paintUpright(canvas, labelCenter, () {
+          tp.paint(
+            canvas,
+            labelCenter - Offset(tp.width / 2, tp.height / 2),
+          );
+        });
+      }
+
       // Connecting guide line
       final linePaint = Paint()
         ..color = AppColors.stateDocking
@@ -2732,7 +3674,7 @@ class _OccupancyGridPainter extends CustomPainter {
 
     _drawPin(canvas, center, AppColors.stateDocking, Icons.ev_station_rounded, sizeScale: sizeScale);
     if (showLabel) {
-      _drawPinLabel(canvas, center, '1. Dock Station (⚡)', sizeScale: sizeScale);
+      _drawPinLabel(canvas, center, 'Dock Station (⚡)', sizeScale: sizeScale);
     }
   }
 
@@ -2752,7 +3694,7 @@ class _OccupancyGridPainter extends CustomPainter {
 
     _drawPin(canvas, center, AppColors.primary, Icons.my_location_rounded, sizeScale: sizeScale);
     if (showLabel) {
-      _drawPinLabel(canvas, center, '2. Standoff Point (🎯)', sizeScale: sizeScale);
+      _drawPinLabel(canvas, center, 'Auto Standoff (0.7m 🎯)', sizeScale: sizeScale);
     }
   }
 
@@ -3000,6 +3942,57 @@ class _OccupancyGridPainter extends CustomPainter {
     }
   }
 
+  /// Draws a circular boundary ring around the robot representing its true physical
+  /// chassis footprint (e.g. 30 cm diameter = 0.15m radius), calculated dynamically
+  /// from the occupancy grid's [resolution] (meters per pixel) in both SLAM and Navigation modes.
+  void _drawRobotFootprint(
+    Canvas canvas,
+    Offset center,
+    double yaw,
+    double resolution, {
+    Color? color,
+  }) {
+    if (resolution <= 0) return;
+    final radiusPx = robotRadius / resolution;
+    if (radiusPx <= 0) return;
+
+    final baseColor = color ?? AppColors.primary;
+
+    // 1. Semi-transparent body fill representing physical robot footprint area
+    final fillPaint = Paint()
+      ..color = baseColor.withValues(alpha: 0.12)
+      ..style = PaintingStyle.fill;
+    canvas.drawCircle(center, radiusPx, fillPaint);
+
+    // 2. High-contrast physical perimeter boundary ring
+    final strokeW = (1.5 * markerScale).clamp(0.8, 3.2);
+    final strokePaint = Paint()
+      ..color = baseColor.withValues(alpha: 0.88)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW;
+    canvas.drawCircle(center, radiusPx, strokePaint);
+
+    // 3. Crisp white halo ring for visibility over dark/light map backgrounds
+    final haloPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.35)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW * 0.6;
+    canvas.drawCircle(center, radiusPx + strokeW * 0.75, haloPaint);
+
+    // 4. Forward orientation tick on the physical chassis perimeter
+    final tickLen = 4.0 * markerScale;
+    final cYaw = cos(yaw);
+    final sYaw = sin(yaw);
+    final tickStart = center + Offset((radiusPx - tickLen) * cYaw, -(radiusPx - tickLen) * sYaw);
+    final tickEnd = center + Offset((radiusPx + tickLen) * cYaw, -(radiusPx + tickLen) * sYaw);
+    final tickPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW * 1.4
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(tickStart, tickEnd, tickPaint);
+  }
+
   /// A dot-plus-direction-cone marker — the same visual language a phone's
   /// "you are here, facing this way" map marker uses, which reads at a
   /// glance far more clearly than a thin line ever did. A white halo under
@@ -3218,31 +4211,33 @@ class _OccupancyGridPainter extends CustomPainter {
   /// of holding a constant on-screen size like the robot marker already did.
   void _drawPin(Canvas canvas, Offset center, Color color, IconData icon,
       {double sizeScale = 1.0}) {
-    final radius = 12 * sizeScale;
-    canvas.drawCircle(center, radius, Paint()..color = color);
-    canvas.drawCircle(
-      center,
-      radius,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5,
-    );
-    final textPainter = TextPainter(textDirection: TextDirection.ltr)
-      ..text = TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(
-          fontSize: radius * 1.15,
-          fontFamily: icon.fontFamily,
-          package: icon.fontPackage,
-          color: Colors.white,
-        ),
-      )
-      ..layout();
-    textPainter.paint(
-      canvas,
-      center - Offset(textPainter.width / 2, textPainter.height / 2),
-    );
+    _paintUpright(canvas, center, () {
+      final radius = 12 * sizeScale;
+      canvas.drawCircle(center, radius, Paint()..color = color);
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+      final textPainter = TextPainter(textDirection: TextDirection.ltr)
+        ..text = TextSpan(
+          text: String.fromCharCode(icon.codePoint),
+          style: TextStyle(
+            fontSize: radius * 1.15,
+            fontFamily: icon.fontFamily,
+            package: icon.fontPackage,
+            color: Colors.white,
+          ),
+        )
+        ..layout();
+      textPainter.paint(
+        canvas,
+        center - Offset(textPainter.width / 2, textPainter.height / 2),
+      );
+    });
   }
 
   /// A small pill label centered above a location pin's icon, so a saved
@@ -3254,6 +4249,10 @@ class _OccupancyGridPainter extends CustomPainter {
   void _drawPinLabel(Canvas canvas, Offset pinCenter, String name,
       {double sizeScale = 1.0}) {
     final radius = 12 * sizeScale;
+    final pillBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final textColor = isDark ? const Color(0xFFF1F5F9) : AppColors.textPrimary;
+    final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+
     final textPainter = TextPainter(
       textDirection: TextDirection.ltr,
       text: TextSpan(
@@ -3261,7 +4260,7 @@ class _OccupancyGridPainter extends CustomPainter {
         style: TextStyle(
           fontSize: 11 * sizeScale,
           fontWeight: FontWeight.w600,
-          color: AppColors.textPrimary,
+          color: textColor,
         ),
       ),
     )..layout(maxWidth: 120 * sizeScale);
@@ -3273,7 +4272,8 @@ class _OccupancyGridPainter extends CustomPainter {
     final pillHeight = textPainter.height + paddingV * 2 * sizeScale;
     final pillCenter =
         Offset(pinCenter.dx, pinCenter.dy - radius - gap - pillHeight / 2);
-    final pillRect = RRect.fromRectAndRadius(
+    _paintUpright(canvas, pinCenter, () {
+      final pillRect = RRect.fromRectAndRadius(
       Rect.fromCenter(center: pillCenter, width: pillWidth, height: pillHeight),
       Radius.circular(pillHeight / 2),
     );
@@ -3281,19 +4281,28 @@ class _OccupancyGridPainter extends CustomPainter {
     canvas.drawRRect(
       pillRect,
       Paint()
-        ..color = Colors.black.withValues(alpha: 0.18)
+        ..color = Colors.black.withValues(alpha: isDark ? 0.45 : 0.18)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2),
     );
-    canvas.drawRRect(pillRect, Paint()..color = Colors.white);
+    canvas.drawRRect(pillRect, Paint()..color = pillBg);
+    canvas.drawRRect(
+      pillRect,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 * sizeScale,
+    );
     textPainter.paint(
       canvas,
       pillCenter - Offset(textPainter.width / 2, textPainter.height / 2),
     );
+    });
   }
 
   @override
   bool shouldRepaint(covariant _OccupancyGridPainter oldDelegate) =>
       oldDelegate.image != image ||
+      oldDelegate.canvasRotationRad != canvasRotationRad ||
       oldDelegate.pose != pose ||
       oldDelegate.dockPose != dockPose ||
       oldDelegate.standoffPose != standoffPose ||
@@ -3310,7 +4319,21 @@ class _OccupancyGridPainter extends CustomPainter {
       oldDelegate.dockEditorMode != dockEditorMode ||
       oldDelegate.dockEditorDockPoint != dockEditorDockPoint ||
       oldDelegate.dockEditorStandoffPoint != dockEditorStandoffPoint ||
-      oldDelegate.dockEditorActiveIndex != dockEditorActiveIndex;
+      oldDelegate.dockEditorActiveIndex != dockEditorActiveIndex ||
+      oldDelegate.zones != zones ||
+      oldDelegate.zoneEditorMode != zoneEditorMode ||
+      oldDelegate.selectedZoneId != selectedZoneId ||
+      oldDelegate.activeZoneVertexIndex != activeZoneVertexIndex ||
+      oldDelegate.drawingLaneMode != drawingLaneMode ||
+      oldDelegate.laneDraftPoints != laneDraftPoints ||
+      oldDelegate.laneDraftWidth != laneDraftWidth ||
+      oldDelegate.mouseHoverWorld != mouseHoverWorld ||
+      oldDelegate.roadNetwork != roadNetwork ||
+      oldDelegate.showRoadNetwork != showRoadNetwork ||
+      oldDelegate.roadNetworkEditorMode != roadNetworkEditorMode ||
+      oldDelegate.selectedRoadNodeId != selectedRoadNodeId ||
+      oldDelegate.selectedRoadEdgeId != selectedRoadEdgeId ||
+      oldDelegate.draftMarkerColor != draftMarkerColor;
 }
 
 /// A lightweight render proxy that captures the painted map's [RenderBox]
@@ -3351,4 +4374,126 @@ class _RenderReporter extends RenderProxyBox {
     onRenderBox(null);
     super.detach();
   }
+}
+
+/// Reusable N/E/W/S directional compass badge for map views and editors.
+class NewsCompassBadge extends StatelessWidget {
+  const NewsCompassBadge({
+    super.key,
+    this.northYawRad = pi / 2,
+    this.size = 56,
+  });
+
+  final double northYawRad;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: colors.surface.withValues(alpha: 0.86),
+        shape: BoxShape.circle,
+        border: Border.all(
+          color: colors.border.withValues(alpha: 0.8),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: CustomPaint(
+        painter: _NewsArrowsPainter(
+          northColor: colors.danger,
+          axisColor: colors.textSecondary,
+          labelColor: colors.textPrimary,
+          northYawRad: northYawRad,
+        ),
+      ),
+    );
+  }
+}
+
+class _NewsArrowsPainter extends CustomPainter {
+  const _NewsArrowsPainter({
+    required this.northColor,
+    required this.axisColor,
+    required this.labelColor,
+    this.northYawRad = pi / 2,
+  });
+
+  final Color northColor;
+  final Color axisColor;
+  final Color labelColor;
+  final double northYawRad;
+
+  void _drawArrow(Canvas canvas, Offset center, Offset dir, double len, Color color) {
+    final tip = center + dir * len;
+    final perp = Offset(-dir.dy, dir.dx);
+    final linePaint = Paint()
+      ..color = color
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(center, tip, linePaint);
+
+    final head = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(tip.dx - dir.dx * 4.5 + perp.dx * 3.0, tip.dy - dir.dy * 4.5 + perp.dy * 3.0)
+      ..lineTo(tip.dx - dir.dx * 4.5 - perp.dx * 3.0, tip.dy - dir.dy * 4.5 - perp.dy * 3.0)
+      ..close();
+    canvas.drawPath(head, Paint()..color = color);
+  }
+
+  void _drawLabel(Canvas canvas, String text, Offset pos, Color color) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: color,
+          fontSize: 8.5,
+          fontWeight: FontWeight.w800,
+          height: 1.0,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    const arrowLen = 13.0;
+    const labelDist = 20.5;
+
+    Offset dirVec(double yawRad) => Offset(cos(yawRad), -sin(yawRad));
+    final nDir = dirVec(northYawRad);
+    final eDir = dirVec(northYawRad - pi / 2);
+    final sDir = dirVec(northYawRad + pi);
+    final wDir = dirVec(northYawRad + pi / 2);
+
+    _drawArrow(canvas, c, nDir, arrowLen, northColor);
+    _drawArrow(canvas, c, eDir, arrowLen, axisColor);
+    _drawArrow(canvas, c, sDir, arrowLen, axisColor);
+    _drawArrow(canvas, c, wDir, arrowLen, axisColor);
+
+    canvas.drawCircle(c, 2.2, Paint()..color = labelColor);
+
+    _drawLabel(canvas, 'N', c + nDir * labelDist, northColor);
+    _drawLabel(canvas, 'E', c + eDir * labelDist, labelColor);
+    _drawLabel(canvas, 'S', c + sDir * labelDist, labelColor);
+    _drawLabel(canvas, 'W', c + wDir * labelDist, labelColor);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NewsArrowsPainter old) =>
+      old.northColor != northColor ||
+      old.axisColor != axisColor ||
+      old.labelColor != labelColor ||
+      old.northYawRad != northYawRad;
 }

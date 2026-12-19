@@ -5,6 +5,7 @@ import 'package:ros2_api/ros2_api.dart';
 
 import '../../providers/connection_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
+import '../../services/active_map_controller.dart';
 import '../../services/locations_controller.dart';
 import '../../services/sdk_api_service.dart';
 import '../../theme/app_theme.dart';
@@ -15,6 +16,7 @@ import '../../widgets/design/status_pulse.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
 import '../../widgets/sdk_state_builder.dart';
 import 'create_map_screen.dart';
+import 'map_editor_screen.dart';
 import 'map_view_screen.dart';
 
 /// Reference §5's Maps list, laid out to match the team's Stitch mockup
@@ -140,78 +142,78 @@ class _MapsListScreenState extends State<MapsListScreen> {
             : SdkStateBuilder(
                 robotIp: robotIp,
                 builder: (context, sdkState) {
-                  final activeMap = sdkState.mapName;
-                  if (isDesktop) {
-                    return _DesktopMapsView(
-                      maps: _maps,
-                      error: _error,
-                      activeMap: activeMap,
-                      query: _query,
-                      onQueryChanged: (v) =>
-                          setState(() => _query = v.trim().toLowerCase()),
-                      ros2: connection.ros2,
-                      robotIp: robotIp,
-                      onRetry: _load,
-                      onCreateMap: () => _createMap(context),
-                    );
-                  }
-                  return CenteredFormColumn(
-                    maxWidth:
-                        Breakpoints.of(context) == DeviceClass.desktop ? 960 : 720,
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          TextField(
-                            decoration: InputDecoration(
-                              hintText: 'Search maps',
-                              prefixIcon: const Icon(Icons.search_rounded),
-                              // The one screen this session that borrows the
-                              // Stitch mockup's fully-pill search field
-                              // rather than the app's usual 12px input
-                              // radius — a deliberate, scoped match to that
-                              // reference, not a global input-style change.
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(999),
-                                borderSide:
-                                    const BorderSide(color: AppColors.border),
+                  return ValueListenableBuilder<String?>(
+                    valueListenable: ActiveMapController.instance,
+                    builder: (context, activeCtrlMap, _) {
+                      final activeMap = activeCtrlMap ?? sdkState.mapName;
+                      if (isDesktop) {
+                        return _DesktopMapsView(
+                          maps: _maps,
+                          error: _error,
+                          activeMap: activeMap,
+                          query: _query,
+                          onQueryChanged: (v) =>
+                              setState(() => _query = v.trim().toLowerCase()),
+                          ros2: connection.ros2,
+                          robotIp: robotIp,
+                          onRetry: _load,
+                          onCreateMap: () => _createMap(context),
+                        );
+                      }
+                      return CenteredFormColumn(
+                        maxWidth:
+                            Breakpoints.of(context) == DeviceClass.desktop ? 960 : 720,
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.lg),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextField(
+                                decoration: InputDecoration(
+                                  hintText: 'Search maps',
+                                  prefixIcon: const Icon(Icons.search_rounded),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    borderSide:
+                                        const BorderSide(color: AppColors.border),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    borderSide:
+                                        const BorderSide(color: AppColors.border),
+                                  ),
+                                  focusedBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(999),
+                                    borderSide: const BorderSide(
+                                        color: AppColors.primary, width: 1.5),
+                                  ),
+                                ),
+                                onChanged: (v) =>
+                                    setState(() => _query = v.trim().toLowerCase()),
                               ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(999),
-                                borderSide:
-                                    const BorderSide(color: AppColors.border),
+                              const SizedBox(height: AppSpacing.lg),
+                              Expanded(
+                                child: _Body(
+                                  maps: _maps,
+                                  error: _error,
+                                  activeMap: activeMap,
+                                  query: _query,
+                                  ros2: connection.ros2,
+                                  robotIp: robotIp,
+                                  onRetry: _load,
+                                ),
                               ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(999),
-                                borderSide: const BorderSide(
-                                    color: AppColors.primary, width: 1.5),
+                              const SizedBox(height: AppSpacing.md),
+                              ElevatedButton.icon(
+                                onPressed: () => _createMap(context),
+                                icon: const Icon(Icons.add_rounded),
+                                label: const Text('Create Map'),
                               ),
-                            ),
-                            onChanged: (v) =>
-                                setState(() => _query = v.trim().toLowerCase()),
+                            ],
                           ),
-                          const SizedBox(height: AppSpacing.lg),
-                          Expanded(
-                            child: _Body(
-                              maps: _maps,
-                              error: _error,
-                              activeMap: activeMap,
-                              query: _query,
-                              ros2: connection.ros2,
-                              robotIp: robotIp,
-                              onRetry: _load,
-                            ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-                          ElevatedButton.icon(
-                            onPressed: () => _createMap(context),
-                            icon: const Icon(Icons.add_rounded),
-                            label: const Text('Create Map'),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   );
                 },
               ),
@@ -245,6 +247,7 @@ class _Body extends StatefulWidget {
 
 class _BodyState extends State<_Body> {
   bool _switching = false;
+  AppColorsTheme get colors => AppColors.of(context);
 
   Future<void> _switchTo(String name) async {
     final ip = widget.robotIp;
@@ -270,7 +273,7 @@ class _BodyState extends State<_Body> {
 
     setState(() => _switching = true);
     try {
-      await SdkApiService(ip).activateMap(name);
+      await ActiveMapController.instance.switchMap(SdkApiService(ip), name);
       if (!mounted) return;
       // activateMap (handlers/mode.py's switch_mode) returns as soon as
       // launch_manager confirms navigation_launch *started* — map_server
@@ -400,15 +403,15 @@ class _BodyState extends State<_Body> {
         _list(context, filtered, activeMap, ros2),
         if (_switching)
           Container(
-            color: AppColors.surface.withValues(alpha: 0.7),
-            child: const Center(
+            color: colors.surface.withValues(alpha: 0.7),
+            child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: AppSpacing.md),
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: AppSpacing.md),
                   Text('Switching maps — this can take up to a minute…',
-                      style: TextStyle(color: AppColors.textSecondary)),
+                      style: TextStyle(color: colors.textSecondary)),
                 ],
               ),
             ),
@@ -482,13 +485,23 @@ class _BodyState extends State<_Body> {
                                 ],
                               )
                             else
-                              const Text('Not currently active',
+                              Text('Not currently active',
                                   style: TextStyle(
-                                      color: AppColors.textSecondary)),
+                                      color: colors.textSecondary)),
                           ],
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.md),
+                      const SizedBox(width: AppSpacing.sm),
+                      IconButton(
+                        icon: const Icon(Icons.edit_rounded),
+                        tooltip: 'Edit Map (Draw / Erase)',
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => MapEditorScreen(mapName: name),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
                       ClipRRect(
                         borderRadius:
                             BorderRadius.circular(AppSpacing.inputRadius),
@@ -496,8 +509,8 @@ class _BodyState extends State<_Body> {
                           width: 84,
                           height: 84,
                           decoration: BoxDecoration(
-                            color: AppColors.surfaceSunken,
-                            border: Border.all(color: AppColors.border),
+                            color: colors.surfaceSunken,
+                            border: Border.all(color: colors.border),
                             borderRadius:
                                 BorderRadius.circular(AppSpacing.inputRadius),
                           ),
@@ -510,10 +523,11 @@ class _BodyState extends State<_Body> {
                               ? OccupancyGridView(
                                   ros2: ros2,
                                   interactive: false,
-                                  showRobot: false)
-                              : const Center(
+                                  showRobot: false,
+                                  mapName: activeMap)
+                              : Center(
                                   child: Icon(Icons.map_outlined,
-                                      color: AppColors.textTertiary, size: 28),
+                                      color: colors.textTertiary, size: 28),
                                 ),
                         ),
                       ),
@@ -583,7 +597,7 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
 
     setState(() => _switching = true);
     try {
-      await SdkApiService(ip).activateMap(name);
+      await ActiveMapController.instance.switchMap(SdkApiService(ip), name);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(
@@ -655,6 +669,7 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final maps = widget.maps;
     final error = widget.error;
     final activeMap = widget.activeMap;
@@ -706,14 +721,14 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                         hintText: 'Search saved maps...',
                         prefixIcon: const Icon(Icons.search_rounded),
                         filled: true,
-                        fillColor: AppColors.surface,
+                        fillColor: AppColors.of(context).surfaceSunken,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: AppColors.border),
+                          borderSide: BorderSide(color: AppColors.of(context).border),
                         ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
-                          borderSide: const BorderSide(color: AppColors.border),
+                          borderSide: BorderSide(color: AppColors.of(context).border),
                         ),
                       ),
                       onChanged: widget.onQueryChanged,
@@ -721,10 +736,11 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Chip(
-                    avatar: const Icon(Icons.folder_copy_outlined,
-                        size: 16, color: AppColors.primary),
+                    avatar: Icon(Icons.folder_copy_outlined,
+                        size: 16, color: AppColors.of(context).primary),
                     label: Text('${maps.length} total maps'),
-                    backgroundColor: AppColors.surface,
+                    backgroundColor: AppColors.of(context).surfaceSunken,
+                    side: BorderSide(color: AppColors.of(context).border),
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   if (activeMap != null)
@@ -732,7 +748,8 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                       avatar: StatusPulseDot(
                           color: AppColors.stateIdle, live: true, size: 8),
                       label: Text('Active: $activeMap'),
-                      backgroundColor: AppColors.surface,
+                      backgroundColor: AppColors.of(context).surfaceSunken,
+                      side: BorderSide(color: AppColors.of(context).border),
                     ),
                 ],
               ),
@@ -775,8 +792,8 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                         AppSpacing.cardRadius),
                                     side: BorderSide(
                                       color: isActive
-                                          ? AppColors.primary
-                                          : AppColors.border,
+                                          ? AppColors.of(context).primary
+                                          : AppColors.of(context).border,
                                       width: isActive ? 2 : 1,
                                     ),
                                   ),
@@ -973,9 +990,9 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                   child: Container(
                                     height: 280,
                                     decoration: BoxDecoration(
-                                      color: AppColors.surfaceSunken,
+                                      color: colors.surfaceSunken,
                                       border:
-                                          Border.all(color: AppColors.border),
+                                          Border.all(color: colors.border),
                                       borderRadius: BorderRadius.circular(12),
                                     ),
                                     child: OccupancyGridView(
@@ -985,6 +1002,7 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                       initialPose: telemetry.rawPose,
                                       initialPath: telemetry.currentPath,
                                       showDock: true,
+                                      mapName: activeMap,
                                     ),
                                   ),
                                 ),
@@ -1068,13 +1086,13 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                           return ListTile(
                                             dense: true,
                                             contentPadding: EdgeInsets.zero,
-                                            leading: const CircleAvatar(
+                                            leading: CircleAvatar(
                                               radius: 12,
                                               backgroundColor:
-                                                  AppColors.surfaceSunken,
+                                                  colors.surfaceSunken,
                                               child: Icon(Icons.place_rounded,
                                                   size: 14,
-                                                  color: AppColors.primary),
+                                                  color: colors.primary),
                                             ),
                                             title: Text(name,
                                                 style: const TextStyle(
@@ -1082,10 +1100,10 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                                         FontWeight.w600)),
                                             subtitle: Text(
                                               '(${x.toStringAsFixed(2)}, ${y.toStringAsFixed(2)})',
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                   fontSize: 11,
                                                   color:
-                                                      AppColors.textSecondary),
+                                                      colors.textSecondary),
                                             ),
                                           );
                                         },
@@ -1094,20 +1112,20 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
                                   ),
                                 ),
                               ] else ...[
-                                const Expanded(
+                                Expanded(
                                   child: Center(
                                     child: Column(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(Icons.map_outlined,
                                             size: 40,
-                                            color: AppColors.textTertiary),
-                                        SizedBox(height: AppSpacing.sm),
+                                            color: colors.textTertiary),
+                                        const SizedBox(height: AppSpacing.sm),
                                         Text(
                                           'No active map loaded in navigation stack.',
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
-                                              color: AppColors.textSecondary),
+                                              color: colors.textSecondary),
                                         ),
                                       ],
                                     ),
@@ -1127,7 +1145,7 @@ class _DesktopMapsViewState extends State<_DesktopMapsView> {
         ),
         if (_switching)
           Container(
-            color: AppColors.surface.withValues(alpha: 0.7),
+            color: colors.surface.withValues(alpha: 0.7),
             child: const Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,

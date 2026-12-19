@@ -87,16 +87,20 @@ class GamepadService extends ChangeNotifier {
   // Settings / Calibration
   double _deadzone = 0.10; // 10% deadband
   double _normalLinearSpeed = 0.10; // m/s
-  double _turboLinearSpeed = 0.35; // m/s
-  double _normalAngularSpeed = 0.45; // rad/s
-  double _turboAngularSpeed = 0.75; // rad/s
+  double _turboLinearSpeed = 0.25; // m/s
+  double _normalAngularSpeed = 0.35; // rad/s
+  double _turboAngularSpeed = 0.50; // rad/s
   bool _invertLinear = false;
-  bool _requireDeadman = false;
+  bool _requireDeadman = true;
+  bool _wasMoving = false;
+  DateTime? _lastDeadmanHint;
 
   // Remapping configuration: GamepadButton -> GamepadAction
   final Map<GamepadButton, GamepadAction> _buttonMapping = {
     GamepadButton.leftBumper: GamepadAction.deadman,
+    GamepadButton.leftTrigger: GamepadAction.deadman,
     GamepadButton.rightBumper: GamepadAction.turbo,
+    GamepadButton.rightTrigger: GamepadAction.turbo,
     GamepadButton.a: GamepadAction.dock,
     GamepadButton.b: GamepadAction.emergencyStop,
     GamepadButton.y: GamepadAction.undock,
@@ -158,7 +162,14 @@ class GamepadService extends ChangeNotifier {
     _startTeleopLoop();
   }
 
-  void updateConnection({Ros2? ros2, SdkApiService? sdkApi}) {
+  bool _isDockZoneLocked = false;
+  bool get isDockZoneLocked => _isDockZoneLocked;
+  DateTime? _lastDockSafetyPrompt;
+
+  void updateConnection({Ros2? ros2, SdkApiService? sdkApi, bool? isDockZoneLocked}) {
+    if (isDockZoneLocked != null) {
+      _isDockZoneLocked = isDockZoneLocked;
+    }
     if (_ros2 != ros2 || _cmdVelPub == null) {
       _cmdVelPub?.shutdown();
       _cmdVelPub = null;
@@ -574,7 +585,36 @@ class GamepadService extends ChangeNotifier {
       }
     }
 
-    if (!deadmanSatisfied) return;
+    if (!deadmanSatisfied) {
+      if (_wasMoving) {
+        _publishZeroTwist();
+        _wasMoving = false;
+      }
+      if (_leftStickX.abs() > _deadzone || _leftStickY.abs() > _deadzone) {
+        final now = DateTime.now();
+        if (_lastDeadmanHint == null || now.difference(_lastDeadmanHint!).inSeconds >= 3) {
+          _lastDeadmanHint = now;
+          _hudStreamController.add('Hold Safety Trigger (LT/LB) to drive');
+        }
+      }
+      return;
+    }
+
+    // Safety Interlock: prevent any gamepad motion if robot is inside dock safety zone
+    if (_isDockZoneLocked) {
+      if (_wasMoving) {
+        _publishZeroTwist();
+        _wasMoving = false;
+      }
+      if (_leftStickX.abs() > _deadzone || _leftStickY.abs() > _deadzone) {
+        final now = DateTime.now();
+        if (_lastDockSafetyPrompt == null || now.difference(_lastDockSafetyPrompt!).inSeconds >= 3) {
+          _lastDockSafetyPrompt = now;
+          _hudStreamController.add('Dock Zone Safety: Teleop locked. Undock to drive.');
+        }
+      }
+      return;
+    }
 
     // Check turbo switch
     bool isTurbo = false;
@@ -626,6 +666,10 @@ class GamepadService extends ChangeNotifier {
 
     if (linCmd.abs() > 0.001 || angCmd.abs() > 0.001) {
       _publishTwist(linCmd, angCmd);
+      _wasMoving = true;
+    } else if (_wasMoving) {
+      _publishZeroTwist();
+      _wasMoving = false;
     }
   }
 
@@ -808,16 +852,18 @@ class GamepadService extends ChangeNotifier {
   void resetToDefaults() {
     _deadzone = 0.10;
     _normalLinearSpeed = 0.10;
-    _turboLinearSpeed = 0.35;
-    _normalAngularSpeed = 0.45;
-    _turboAngularSpeed = 0.75;
+    _turboLinearSpeed = 0.25;
+    _normalAngularSpeed = 0.35;
+    _turboAngularSpeed = 0.50;
     _invertLinear = false;
-    _requireDeadman = false;
+    _requireDeadman = true;
 
     _buttonMapping.clear();
     _buttonMapping.addAll({
       GamepadButton.leftBumper: GamepadAction.deadman,
+      GamepadButton.leftTrigger: GamepadAction.deadman,
       GamepadButton.rightBumper: GamepadAction.turbo,
+      GamepadButton.rightTrigger: GamepadAction.turbo,
       GamepadButton.a: GamepadAction.dock,
       GamepadButton.b: GamepadAction.emergencyStop,
       GamepadButton.y: GamepadAction.undock,
@@ -853,11 +899,11 @@ class GamepadService extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _deadzone = prefs.getDouble('gamepad_deadzone') ?? 0.10;
     _normalLinearSpeed = prefs.getDouble('gamepad_normal_lin') ?? 0.10;
-    _turboLinearSpeed = prefs.getDouble('gamepad_turbo_lin') ?? 0.35;
-    _normalAngularSpeed = prefs.getDouble('gamepad_normal_ang') ?? 0.45;
-    _turboAngularSpeed = prefs.getDouble('gamepad_turbo_ang') ?? 0.75;
+    _turboLinearSpeed = prefs.getDouble('gamepad_turbo_lin') ?? 0.25;
+    _normalAngularSpeed = prefs.getDouble('gamepad_normal_ang') ?? 0.35;
+    _turboAngularSpeed = prefs.getDouble('gamepad_turbo_ang') ?? 0.50;
     _invertLinear = prefs.getBool('gamepad_invert_lin') ?? false;
-    _requireDeadman = prefs.getBool('gamepad_require_deadman') ?? false;
+    _requireDeadman = prefs.getBool('gamepad_require_deadman') ?? true;
 
     for (final btn in GamepadButton.values) {
       final savedAct = prefs.getString('gamepad_btn_${btn.name}');

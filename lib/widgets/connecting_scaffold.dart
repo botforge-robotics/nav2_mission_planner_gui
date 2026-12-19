@@ -29,24 +29,54 @@ class ConnectingScaffold extends StatelessWidget {
     final hasError = connection.error != null;
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: AnimatedSwitcher(
-            duration: AppMotion.slow,
-            switchInCurve: AppMotion.enter,
-            switchOutCurve: AppMotion.exit,
-            transitionBuilder: (child, animation) => FadeTransition(
-              opacity: animation,
-              child: ScaleTransition(
-                scale: Tween(begin: 0.96, end: 1.0).animate(animation),
-                child: child,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: constraints.maxHeight,
+                ),
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.lg,
+                      vertical: AppSpacing.xl,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      child: AnimatedSwitcher(
+                        duration: AppMotion.slow,
+                        switchInCurve: AppMotion.enter,
+                        switchOutCurve: AppMotion.exit,
+                        layoutBuilder: (currentChild, previousChildren) =>
+                            AppMotion.safeLayoutBuilder(
+                          currentChild,
+                          previousChildren,
+                        ),
+                        transitionBuilder: (child, animation) => FadeTransition(
+                          opacity: animation,
+                          child: ScaleTransition(
+                            scale: Tween(begin: 0.96, end: 1.0).animate(animation),
+                            child: child,
+                          ),
+                        ),
+                        child: hasError
+                            ? _ErrorState(
+                                key: const ValueKey('error'),
+                                connection: connection,
+                              )
+                            : _ConnectingState(
+                                key: const ValueKey('connecting'),
+                                connection: connection,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ),
-            child: hasError
-                ? _ErrorState(
-                    key: const ValueKey('error'), connection: connection)
-                : _ConnectingState(
-                    key: const ValueKey('connecting'), connection: connection),
-          ),
+            );
+          },
         ),
       ),
     );
@@ -77,34 +107,36 @@ Future<void> _showChangeIpDialog(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('Change Robot IP'),
-      content: Form(
-        key: formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Enter the new IP address of your robot on this network.',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextFormField(
-              controller: controller,
-              autofocus: true,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: 'Robot IP Address',
-                hintText: 'e.g. 192.168.0.128',
-                prefixIcon: Icon(Icons.lan_outlined),
+      content: SingleChildScrollView(
+        child: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Enter the new IP address of your robot on this network.',
+                style: TextStyle(color: AppColors.of(ctx).textSecondary, fontSize: 13),
               ),
-              validator: (val) {
-                if (val == null || val.trim().isEmpty) {
-                  return 'Please enter a valid IP or hostname';
-                }
-                return null;
-              },
-            ),
-          ],
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(
+                controller: controller,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(
+                  labelText: 'Robot IP Address',
+                  hintText: 'e.g. 192.168.0.128',
+                  prefixIcon: Icon(Icons.lan_outlined),
+                ),
+                validator: (val) {
+                  if (val == null || val.trim().isEmpty) {
+                    return 'Please enter a valid IP or hostname';
+                  }
+                  return null;
+                },
+              ),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -136,16 +168,17 @@ class _ConnectingState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     final robotName = connection.robot?.name ?? 'Robot';
     final robotIp = connection.robot?.ip;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const RadiatingIcon(
+        RadiatingIcon(
           icon: Icons.smart_toy_rounded,
-          iconBackground: AppColors.primary,
-          iconColor: AppColors.textOnPrimary,
+          iconBackground: colors.primary,
+          iconColor: colors.textOnPrimary,
         ),
         const SizedBox(height: AppSpacing.lg),
         Text(
@@ -161,22 +194,22 @@ class _ConnectingState extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
-                color: AppColors.surfaceSunken,
+                color: colors.surfaceSunken,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.border),
+                border: Border.all(color: colors.border),
               ),
               child: Text(
                 robotIp,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 12,
-                  color: AppColors.textSecondary,
+                  color: colors.textSecondary,
                 ),
               ),
             ),
           ),
-        const Text('Reaching the robot over the network',
-            style: TextStyle(color: AppColors.textSecondary)),
+        Text('Reaching the robot over the network',
+            style: TextStyle(color: colors.textSecondary)),
         const SizedBox(height: AppSpacing.xl),
         Wrap(
           spacing: AppSpacing.sm,
@@ -193,7 +226,7 @@ class _ConnectingState extends StatelessWidget {
               icon: const Icon(Icons.refresh_rounded, size: 16),
               label: const Text('Reset'),
               style: TextButton.styleFrom(
-                foregroundColor: AppColors.textSecondary,
+                foregroundColor: colors.textSecondary,
               ),
             ),
           ],
@@ -210,6 +243,7 @@ class _ErrorState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -217,10 +251,10 @@ class _ErrorState extends StatelessWidget {
           width: 80,
           height: 80,
           decoration: BoxDecoration(
-              color: AppColors.danger.withValues(alpha: 0.1),
+              color: colors.danger.withValues(alpha: 0.1),
               shape: BoxShape.circle),
-          child: const Icon(Icons.wifi_tethering_error_rounded,
-              size: 36, color: AppColors.danger),
+          child: Icon(Icons.wifi_tethering_error_rounded,
+              size: 36, color: colors.danger),
         ),
         const SizedBox(height: AppSpacing.lg),
         Text('Connection Lost', style: Theme.of(context).textTheme.titleMedium),
@@ -230,7 +264,7 @@ class _ErrorState extends StatelessWidget {
           child: Text(
             connection.error!,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppColors.textSecondary),
+            style: TextStyle(color: colors.textSecondary),
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
@@ -254,7 +288,7 @@ class _ErrorState extends StatelessWidget {
           icon: const Icon(Icons.swap_horiz_rounded, size: 18),
           label: const Text('Reset & Set Up New Robot'),
           style: TextButton.styleFrom(
-            foregroundColor: AppColors.textSecondary,
+            foregroundColor: colors.textSecondary,
           ),
         ),
       ],

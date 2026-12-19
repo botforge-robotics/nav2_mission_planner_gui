@@ -29,8 +29,8 @@ Future<void> showGoToConfirmSheet({
   required double targetY,
   double? currentX,
   double? currentY,
-}) {
-  return showModalBottomSheet<void>(
+}) async {
+  final confirmed = await showModalBottomSheet<bool>(
     context: context,
     showDragHandle: true,
     builder: (sheetContext) => _GoToConfirmSheet(
@@ -44,6 +44,14 @@ Future<void> showGoToConfirmSheet({
       currentY: currentY,
     ),
   );
+  if (confirmed != true) {
+    RouteEstimateService.clearPlan(ros2);
+    if (context.mounted) {
+      try {
+        context.read<RobotTelemetryProvider>().clearPath();
+      } catch (_) {}
+    }
+  }
 }
 
 class _GoToConfirmSheet extends StatefulWidget {
@@ -78,7 +86,21 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
   bool _computing = true;
   RouteEstimate? _estimate;
   bool _sending = false;
+  bool _confirmed = false;
   String? _sendError;
+  String _routingMode = 'free_space';
+  String _reroutePolicy = 'wait_then_reroute';
+
+  @override
+  void dispose() {
+    if (!_confirmed) {
+      RouteEstimateService.clearPlan(widget.ros2);
+      try {
+        widget.callerContext.read<RobotTelemetryProvider>().clearPath();
+      } catch (_) {}
+    }
+    super.dispose();
+  }
 
   double? get _straightLineMeters {
     final x = widget.currentX, y = widget.currentY;
@@ -116,7 +138,12 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
       _sendError = null;
     });
     try {
-      await widget.api.goToWaypoint(widget.locationName, replace: true);
+      await widget.api.goToWaypoint(
+        widget.locationName,
+        replace: true,
+        routingMode: _routingMode,
+        reroutePolicy: _reroutePolicy,
+      );
     } on SdkApiException catch (e) {
       // If the robot accepted the goal and started moving despite an HTTP timeout or transient error, proceed.
       bool activated = false;
@@ -145,7 +172,8 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
       }
     }
     if (!mounted) return;
-    Navigator.of(context).pop();
+    _confirmed = true;
+    Navigator.of(context).pop(true);
     final caller = widget.callerContext;
     if (!caller.mounted) return;
     ScaffoldMessenger.of(caller).showSnackBar(
@@ -162,7 +190,12 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
       attempt: (attemptNumber) async {
         if (attemptNumber > 1) {
           try {
-            await widget.api.goToWaypoint(widget.locationName, replace: true);
+            await widget.api.goToWaypoint(
+              widget.locationName,
+              replace: true,
+              routingMode: _routingMode,
+              reroutePolicy: _reroutePolicy,
+            );
           } on SdkApiException catch (e) {
             if (!caller.mounted) return ActionOutcome.failed;
             ScaffoldMessenger.of(caller).showSnackBar(SnackBar(
@@ -176,6 +209,7 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
         if (!caller.mounted) return ActionOutcome.failed;
         return watchAndReportOutcome(
           context: caller,
+          actionLabel: 'Navigation to "${widget.locationName}"',
           fetchStatus: widget.api.navigationStatus,
           isDone: (s) =>
               const {'succeeded', 'failed', 'canceled'}.contains(s['state']),
@@ -201,13 +235,13 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
     return '~${minutes.toStringAsFixed(minutes < 10 ? 1 : 0)} min';
   }
 
-  Widget _distanceLine() {
+  Widget _distanceLine(AppColorsTheme colors) {
     final straightLine = _straightLineMeters;
     if (straightLine == null) {
-      return const Text(
+      return Text(
         "Position not localized yet — sending will still work, "
         "there's just no distance estimate to show.",
-        style: TextStyle(color: AppColors.textSecondary),
+        style: TextStyle(color: colors.textSecondary),
       );
     }
     final estimate = _estimate;
@@ -216,15 +250,15 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text('≈ ${straightLine.toStringAsFixed(1)} m straight-line',
-              style: const TextStyle(color: AppColors.textSecondary)),
+              style: TextStyle(color: colors.textSecondary)),
           const SizedBox(width: AppSpacing.sm),
           const SizedBox(
               height: 12,
               width: 12,
               child: CircularProgressIndicator(strokeWidth: 1.5)),
           const SizedBox(width: AppSpacing.xs),
-          const Text('calculating route…',
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+          Text('calculating route…',
+              style: TextStyle(color: colors.textSecondary, fontSize: 12)),
         ],
       );
     }
@@ -232,13 +266,13 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
       return Text(
         '${estimate.distanceMeters.toStringAsFixed(1)} m route · '
         '${_formatEta(estimate.etaSeconds)}',
-        style: const TextStyle(fontWeight: FontWeight.w600),
+        style: TextStyle(fontWeight: FontWeight.w600, color: colors.textPrimary),
       );
     }
     return Text(
       "≈ ${straightLine.toStringAsFixed(1)} m straight-line "
       "(couldn't compute a route)",
-      style: const TextStyle(color: AppColors.textSecondary),
+      style: TextStyle(color: colors.textSecondary),
     );
   }
 
@@ -283,6 +317,7 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(
           AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
@@ -294,8 +329,10 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
             children: [
               Expanded(
                 child: Text('Go to "${widget.locationName}"?',
-                    style:
-                        const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                    style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        color: colors.textPrimary)),
               ),
               if (widget.locationName.isNotEmpty)
                 IconButton(
@@ -307,7 +344,136 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          _distanceLine(),
+          _distanceLine(colors),
+          const SizedBox(height: AppSpacing.sm),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: colors.surfaceSunken,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: colors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Routing Mode',
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary)),
+                    SegmentedButton<String>(
+                      segments: [
+                        ButtonSegment(
+                          value: 'free_space',
+                          label: Text(
+                            'Free Space',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _routingMode == 'free_space'
+                                  ? colors.textPrimary
+                                  : colors.textSecondary,
+                            ),
+                          ),
+                          icon: Icon(
+                            Icons.explore_outlined,
+                            size: 14,
+                            color: _routingMode == 'free_space'
+                                ? colors.primary
+                                : colors.textSecondary,
+                          ),
+                        ),
+                        ButtonSegment(
+                          value: 'road_network',
+                          label: Text(
+                            'Road Network',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _routingMode == 'road_network'
+                                  ? colors.textPrimary
+                                  : colors.textSecondary,
+                            ),
+                          ),
+                          icon: Icon(
+                            Icons.alt_route_rounded,
+                            size: 14,
+                            color: _routingMode == 'road_network'
+                                ? colors.primary
+                                : colors.textSecondary,
+                          ),
+                        ),
+                      ],
+                      selected: {_routingMode},
+                      onSelectionChanged: (set) => setState(() => _routingMode = set.first),
+                      style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: WidgetStateProperty.resolveWith((states) {
+                          if (states.contains(WidgetState.selected)) {
+                            return colors.primary.withValues(alpha: 0.18);
+                          }
+                          return colors.surface;
+                        }),
+                        side: WidgetStateProperty.all(BorderSide(color: colors.border)),
+                      ),
+                    ),
+                  ],
+                ),
+                if (_routingMode == 'road_network') ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Blockage Policy:',
+                          style: TextStyle(fontSize: 11, color: colors.textSecondary)),
+                      DropdownButton<String>(
+                        value: _reroutePolicy,
+                        isDense: true,
+                        dropdownColor: colors.surface,
+                        iconEnabledColor: colors.primary,
+                        underline: const SizedBox(),
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: colors.textPrimary),
+                        items: [
+                          DropdownMenuItem(
+                            value: 'wait_then_reroute',
+                            child: Text('Wait 5s & Detour',
+                                style: TextStyle(color: colors.textPrimary)),
+                          ),
+                          DropdownMenuItem(
+                            value: 'immediate',
+                            child: Text('Immediate Detour',
+                                style: TextStyle(color: colors.textPrimary)),
+                          ),
+                          DropdownMenuItem(
+                            value: 'halt_only',
+                            child: Text('Halt & Wait Only',
+                                style: TextStyle(color: colors.textPrimary)),
+                          ),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) setState(() => _reroutePolicy = val);
+                        },
+                      ),
+                    ],
+                  ),
+                  Text(
+                    _reroutePolicy == 'wait_then_reroute'
+                        ? 'Pauses up to 5s for passing people; if blocked, reroutes via graph.'
+                        : _reroutePolicy == 'immediate'
+                            ? 'Immediately detours onto alternate road when obstacle is detected.'
+                            : 'Stops and waits for road to clear without taking detours.',
+                    style: TextStyle(fontSize: 10, color: colors.textTertiary),
+                  ),
+                ],
+              ],
+            ),
+          ),
           if (_sendError != null) ...[
             const SizedBox(height: AppSpacing.sm),
             Text(_sendError!,
@@ -318,8 +484,15 @@ class _GoToConfirmSheetState extends State<_GoToConfirmSheet> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed:
-                      _sending ? null : () => Navigator.of(context).pop(),
+                  onPressed: _sending
+                      ? null
+                      : () {
+                          RouteEstimateService.clearPlan(widget.ros2);
+                          try {
+                            widget.callerContext.read<RobotTelemetryProvider>().clearPath();
+                          } catch (_) {}
+                          Navigator.of(context).pop(false);
+                        },
                   child: const Text('Cancel'),
                 ),
               ),
