@@ -5,11 +5,14 @@ import '../../providers/connection_provider.dart';
 import '../../providers/fleet_provider.dart';
 import '../../services/sdk_api_service.dart';
 import '../../theme/app_theme.dart';
+import '../../widgets/app_shell/app_shell.dart';
 import '../../widgets/fleet/add_fleet_robot_dialog.dart';
 import '../../widgets/fleet/dispatch_fleet_task_dialog.dart';
 
 class FleetSettingsScreen extends StatefulWidget {
-  const FleetSettingsScreen({super.key});
+  const FleetSettingsScreen({super.key, this.fromStartup = false});
+
+  final bool fromStartup;
 
   @override
   State<FleetSettingsScreen> createState() => _FleetSettingsScreenState();
@@ -24,7 +27,7 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
   void initState() {
     super.initState();
     final fleet = context.read<FleetProvider>();
-    _fleetEnabled = fleet.isFleetMode;
+    _fleetEnabled = widget.fromStartup ? true : fleet.isFleetMode;
     _hostController.text = (fleet.fleetServerHost != null && fleet.fleetServerHost!.isNotEmpty)
         ? fleet.fleetServerHost!
         : 'localhost';
@@ -133,9 +136,17 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                         Row(
                           children: [
                             ElevatedButton.icon(
-                              onPressed: _saveSettings,
-                              icon: const Icon(Icons.check_circle_outline),
-                              label: const Text('Apply Fleet Config'),
+                              onPressed: () {
+                                _fleetEnabled = true;
+                                _saveSettings();
+                                if (widget.fromStartup) {
+                                  Navigator.of(context).pushReplacement(
+                                    MaterialPageRoute(builder: (_) => const AppShell()),
+                                  );
+                                }
+                              },
+                              icon: Icon(widget.fromStartup ? Icons.rocket_launch_rounded : Icons.check_circle_outline),
+                              label: Text(widget.fromStartup ? 'Connect & Open Dashboard' : 'Apply Fleet Config'),
                             ),
                             const SizedBox(width: 12),
                             OutlinedButton.icon(

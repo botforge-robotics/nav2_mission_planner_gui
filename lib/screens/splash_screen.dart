@@ -5,7 +5,7 @@ import '../theme/app_theme.dart';
 import '../widgets/app_shell/app_shell.dart';
 import '../widgets/design/fade_in.dart';
 import '../widgets/design/radiating_icon.dart';
-import 'setup/setup_power_screen.dart';
+import 'settings/fleet_settings_screen.dart';
 
 /// Routes to AppShell if a robot was previously set up, otherwise starts
 /// the setup flow — a *local* decision (was one ever saved?), not a network
@@ -33,14 +33,14 @@ class _SplashScreenState extends State<SplashScreen> {
 
   Future<void> _resolve() async {
     final saved = await RobotConnectionStore().load();
-    // In fleet mode or if fleet server is configured, operators enter directly
-    // into NavPro Mini Fleet shell without being forced into standalone single-robot setup.
-    // Adding physical robots is performed within the fleet coordinator.
-    final hasRobotOrFleet = saved != null &&
-        (saved.ip.isNotEmpty || saved.isFleetMode || (saved.fleetServerHost != null && saved.fleetServerHost!.isNotEmpty));
+    // Always start in Fleet Mode (or Fleet Server config screen) — no AP setup gate.
+    final hasFleet = saved != null &&
+        saved.isFleetMode &&
+        (saved.fleetServerHost != null && saved.fleetServerHost!.isNotEmpty);
 
-    final destination =
-        hasRobotOrFleet ? const AppShell() : const SetupPowerScreen();
+    final destination = hasFleet
+        ? const AppShell()
+        : const FleetSettingsScreen(fromStartup: true);
     if (!mounted) return;
     Navigator.of(context)
         .pushReplacement(MaterialPageRoute(builder: (_) => destination));

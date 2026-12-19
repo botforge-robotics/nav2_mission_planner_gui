@@ -75,8 +75,8 @@ class ConnectionProvider extends ChangeNotifier with WidgetsBindingObserver {
 
     final saved = await _store.load();
     robot = saved;
-    if (saved == null) {
-      error = 'No robot configured.';
+    if (saved == null || saved.isFleetMode || saved.ip.trim().isEmpty) {
+      error = saved == null ? 'No robot configured.' : null;
       status = Status.none;
       notifyListeners();
       return;
