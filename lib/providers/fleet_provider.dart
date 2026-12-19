@@ -141,17 +141,16 @@ class FleetProvider extends ChangeNotifier {
       if (token != null && token.isNotEmpty) {
         _token = token;
         final saved = await _store.load();
-        if (saved != null) {
-          final updated = SavedRobot(
-            name: saved.name,
-            ip: saved.ip,
-            fleetServerHost: _fleetServerHost,
-            fleetServerPort: _fleetServerPort,
-            isFleetMode: _isFleetMode,
-            fleetAuthToken: token,
-          );
-          await _store.save(updated);
-        }
+        final updated = SavedRobot(
+          name: saved?.name ?? 'Fleet Server',
+          ip: saved?.ip ?? '',
+          fleetServerHost: _fleetServerHost,
+          fleetServerPort: _fleetServerPort,
+          isFleetMode: _isFleetMode,
+          fleetAuthToken: token,
+          fleetRobotIps: saved?.fleetRobotIps ?? const {},
+        );
+        await _store.save(updated);
         _connectFleet();
         return true;
       }
@@ -172,17 +171,16 @@ class FleetProvider extends ChangeNotifier {
     if (token != null) _token = token.trim();
 
     final saved = await _store.load();
-    if (saved != null) {
-      final updated = SavedRobot(
-        name: saved.name,
-        ip: saved.ip,
-        fleetServerHost: _fleetServerHost,
-        fleetServerPort: _fleetServerPort,
-        isFleetMode: _isFleetMode,
-        fleetAuthToken: _token,
-      );
-      await _store.save(updated);
-    }
+    final updated = SavedRobot(
+      name: saved?.name ?? 'Fleet Server',
+      ip: saved?.ip ?? '',
+      fleetServerHost: _fleetServerHost,
+      fleetServerPort: _fleetServerPort,
+      isFleetMode: _isFleetMode,
+      fleetAuthToken: _token,
+      fleetRobotIps: saved?.fleetRobotIps ?? const {},
+    );
+    await _store.save(updated);
 
     if (_isFleetMode) {
       _connectFleet();

@@ -76,10 +76,10 @@ class RobotConnectionStore {
         } catch (_) {}
       }
 
-      if (ip != null && ip.isNotEmpty) {
+      if ((ip != null && ip.isNotEmpty) || (isFleetMode && fleetHost.isNotEmpty)) {
         final robot = SavedRobot(
-          name: name ?? ip,
-          ip: ip,
+          name: name ?? (ip != null && ip.isNotEmpty ? ip : 'Fleet Server'),
+          ip: ip ?? '',
           fleetServerHost: fleetHost,
           fleetServerPort: fleetPort,
           isFleetMode: isFleetMode,
@@ -110,10 +110,10 @@ class RobotConnectionStore {
           robotIps = m.map((k, v) => MapEntry(k.toString(), v.toString()));
         }
 
-        if (ip != null && ip.isNotEmpty) {
+        if ((ip != null && ip.isNotEmpty) || (isFleetMode && fleetHost.isNotEmpty)) {
           final robot = SavedRobot(
-            name: name ?? ip,
-            ip: ip,
+            name: name ?? (ip != null && ip.isNotEmpty ? ip : 'Fleet Server'),
+            ip: ip ?? '',
             fleetServerHost: fleetHost,
             fleetServerPort: fleetPort,
             isFleetMode: isFleetMode,

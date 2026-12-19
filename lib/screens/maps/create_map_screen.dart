@@ -123,7 +123,10 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   }
 
   String? _getRobotIp() {
-    final connIp = context.read<ConnectionProvider>().robot?.ip;
+    final fleet = context.read<FleetProvider>();
+    final conn = context.read<ConnectionProvider>();
+    if (fleet.isFleetMode && !conn.isConnected) return null;
+    final connIp = conn.robot?.ip;
     if (connIp != null && connIp.isNotEmpty) return connIp;
     try {
       final setupIp = context.read<SetupFlowController>().selectedRobot?.ip;
