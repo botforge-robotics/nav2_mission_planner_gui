@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../models/fleet_models.dart';
 
@@ -341,12 +342,14 @@ class FleetApiService {
     String robotId,
     String action, {
     String? mapName,
+    String? levelId,
     String? levelName,
   }) async {
     final res = await _post('/api/v1/robots/$robotId/mapping', body: {
       'action': action,
       if (mapName != null) 'mapName': mapName,
-      if (levelName != null) 'levelName': levelName,
+      if (levelId != null && levelId.isNotEmpty) 'levelId': levelId,
+      if (levelName != null && levelName.isNotEmpty) 'levelName': levelName,
     });
     return res as Map<String, dynamic>? ?? {};
   }
@@ -354,6 +357,34 @@ class FleetApiService {
   Future<Map<String, dynamic>> getRobotMappingStatus(String robotId) async {
     final res = await _get('/api/v1/robots/$robotId/mapping/status');
     return res as Map<String, dynamic>? ?? {};
+  }
+
+  Future<Uint8List?> getRobotMappingPreviewBytes(String robotId) async {
+    try {
+      final resp = await http
+          .get(
+            Uri.parse('$baseUrl/api/v1/robots/$robotId/mapping/preview'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 4));
+      if (resp.statusCode == 200 && resp.bodyBytes.isNotEmpty) {
+        return resp.bodyBytes;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> sendRobotTeleop(
+    String robotId,
+    double linear,
+    double angular,
+  ) async {
+    final clampedLin = linear.clamp(-0.15, 0.15).toDouble();
+    final clampedAng = angular.clamp(-1.5, 1.5).toDouble();
+    await _post('/api/v1/robots/$robotId/teleop', body: {
+      'linear': clampedLin,
+      'angular': clampedAng,
+    });
   }
 
   // --- Workflows & RMF Tasks ---

@@ -79,7 +79,12 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   String? _previousMap;
   String? _error;
   String? _selectedFleetRobotId;
+  String? _selectedFleetLevelId;
   String? _selectedFleetLevelName;
+  Timer? _fleetPollTimer;
+  Uint8List? _fleetPreviewPng;
+  String? _fleetLastPreviewTs;
+  Map<String, dynamic>? _fleetMappingStatus;
 
   /// Non-null while a slow mode-switch (cancel → restore previous map, or
   /// finish → stop SLAM + save + switch navigation) is in flight — both can
@@ -157,6 +162,8 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
         return;
       }
       String pickedRobotId = _selectedFleetRobotId ?? fleet.robots.first.id;
+      String? pickedLevelId = _selectedFleetLevelId ??
+          (fleet.levels.isNotEmpty ? fleet.levels.first.id : null);
       String? pickedLevel = _selectedFleetLevelName ??
           (fleet.levels.isNotEmpty ? fleet.levels.first.name : 'L1');
 
@@ -202,7 +209,13 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
                             : '${l.name} (${l.elevation.toStringAsFixed(0)}m)'),
                       );
                     }).toList(),
-                    onChanged: (v) => setDlgState(() => pickedLevel = v),
+                    onChanged: (v) {
+                      setDlgState(() {
+                        pickedLevel = v;
+                        final lvl = fleet.levels.where((l) => l.name == v).firstOrNull;
+                        pickedLevelId = lvl?.id;
+                      });
+                    },
                   ),
               ],
             ),
@@ -227,6 +240,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
         return;
       }
       _selectedFleetRobotId = pickedRobotId;
+      _selectedFleetLevelId = pickedLevelId;
       _selectedFleetLevelName = pickedLevel;
       await _startMapping();
       return;
@@ -299,9 +313,11 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
           await fleet.api!.sendRobotMappingCommand(
             targetId,
             'start',
+            levelId: _selectedFleetLevelId,
             levelName: _selectedFleetLevelName,
           );
           if (!mounted) return;
+          _startFleetMappingPoll(targetId);
           setState(() {
             _phase = _Phase.mapping;
             _busyMessage = null;
@@ -463,9 +479,50 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     return _cmdVelPub;
   }
 
+  void _startFleetMappingPoll(String robotId) {
+    _fleetPollTimer?.cancel();
+    _fleetPreviewPng = null;
+    _fleetLastPreviewTs = null;
+    _fleetMappingStatus = null;
+    bool inFlight = false;
+    _fleetPollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
+      if (!mounted || inFlight) return;
+      final fleet = context.read<FleetProvider>();
+      final fApi = fleet.api;
+      if (fApi == null) return;
+      inFlight = true;
+      try {
+        final status = await fApi.getRobotMappingStatus(robotId);
+        final ts = status['previewUpdatedAt'] as String?;
+        Uint8List? png;
+        if (ts != null && ts != _fleetLastPreviewTs) {
+          png = await fApi.getRobotMappingPreviewBytes(robotId);
+        }
+        if (!mounted) return;
+        setState(() {
+          _fleetMappingStatus = status;
+          if (png != null && png.isNotEmpty) {
+            _fleetPreviewPng = png;
+            _fleetLastPreviewTs = ts;
+          }
+        });
+      } catch (_) {
+        // Keep polling gracefully
+      } finally {
+        inFlight = false;
+      }
+    });
+  }
+
+  void _stopFleetMappingPoll() {
+    _fleetPollTimer?.cancel();
+    _fleetPollTimer = null;
+  }
+
   @override
   void dispose() {
     CreateMapScreen.isOpen = false;
+    _stopFleetMappingPoll();
     _modeSub?.unsubscribe();
     _modeSub = null;
     _cmdVelPub?.shutdown();
@@ -577,13 +634,24 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
 
     final ip = context.read<ConnectionProvider>().robot?.ip;
     final api = _apiFor(ip);
+    final fleet = context.read<FleetProvider>();
 
     while (_pendingVelocity != null) {
       final cmd = _pendingVelocity!;
       _pendingVelocity = null;
       try {
-        await api?.setVelocity(cmd.linear, cmd.angular);
-      } on SdkApiException {
+        if (api != null) {
+          await api.setVelocity(cmd.linear, cmd.angular);
+        } else if (fleet.isFleetMode &&
+            fleet.api != null &&
+            _selectedFleetRobotId != null) {
+          await fleet.api!.sendRobotTeleop(
+            _selectedFleetRobotId!,
+            cmd.linear,
+            cmd.angular,
+          );
+        }
+      } catch (_) {
         // Best-effort
       }
     }
@@ -603,9 +671,19 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       return;
     }
     final ip = context.read<ConnectionProvider>().robot?.ip;
+    final api = _apiFor(ip);
     try {
-      await _apiFor(ip)?.stopMotion();
-    } on SdkApiException {
+      if (api != null) {
+        await api.stopMotion();
+      } else {
+        final fleet = context.read<FleetProvider>();
+        if (fleet.isFleetMode &&
+            fleet.api != null &&
+            _selectedFleetRobotId != null) {
+          await fleet.api!.sendRobotTeleop(_selectedFleetRobotId!, 0.0, 0.0);
+        }
+      }
+    } catch (_) {
       // Best-effort
     }
   }
@@ -625,6 +703,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
           await fleet.api!.sendRobotMappingCommand(
               _selectedFleetRobotId ?? fleet.robots.first.id, 'stop');
         } catch (_) {}
+        _stopFleetMappingPoll();
         if (!mounted) return;
         context.read<RobotTelemetryProvider>().exitMappingMode();
         Navigator.of(context).popUntil((route) => route.isFirst);
@@ -712,13 +791,64 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     if (api == null) {
       final fleet = context.read<FleetProvider>();
       if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
+        final targetId = _selectedFleetRobotId ?? fleet.robots.first.id;
+        final targetLevelId = _selectedFleetLevelId ??
+            (fleet.levels.isNotEmpty ? fleet.levels.first.id : null);
+        setState(() {
+          _busyMessage = 'Saving "$name" to ${_selectedFleetLevelName ?? "floor"}…';
+          _error = null;
+        });
         try {
           await fleet.api!.sendRobotMappingCommand(
-              _selectedFleetRobotId ?? fleet.robots.first.id, 'stop');
-        } catch (_) {}
-        if (!mounted) return;
-        context.read<RobotTelemetryProvider>().exitMappingMode();
-        Navigator.of(context).popUntil((route) => route.isFirst);
+            targetId,
+            'save',
+            mapName: name,
+            levelId: targetLevelId,
+            levelName: _selectedFleetLevelName,
+          );
+          String finalState = 'saving';
+          String? saveErr;
+          for (int i = 0; i < 30; i++) {
+            await Future.delayed(const Duration(milliseconds: 500));
+            try {
+              final st = await fleet.api!.getRobotMappingStatus(targetId);
+              final s = st['state'] as String? ?? '';
+              if (s == 'saved' || s == 'idle') {
+                finalState = s;
+                break;
+              }
+              if (s == 'error') {
+                finalState = 'error';
+                saveErr = st['error'] as String?;
+                break;
+              }
+            } catch (_) {}
+          }
+          _stopFleetMappingPoll();
+          await fleet.refreshFleet();
+          if (!mounted) return;
+          if (finalState == 'error') {
+            setState(() {
+              _busyMessage = null;
+              _error = saveErr ?? 'Map save failed on fleet robot.';
+            });
+            return;
+          }
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Map "$name" saved & uploaded to ${_selectedFleetLevelName ?? "floor"}!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+          context.read<RobotTelemetryProvider>().exitMappingMode();
+          Navigator.of(context).popUntil((route) => route.isFirst);
+        } catch (e) {
+          if (!mounted) return;
+          setState(() {
+            _busyMessage = null;
+            _error = 'Failed to save fleet map: $e';
+          });
+        }
       }
       return;
     }
@@ -969,53 +1099,127 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
         .firstOrNull;
     final robotName = robot?.name ?? 'Fleet Robot';
     final levelName = _selectedFleetLevelName ?? robot?.levelName ?? 'L1';
-    final px = robot?.x ?? 0.0;
-    final py = robot?.y ?? 0.0;
-    final pyaw = robot?.yaw ?? 0.0;
+    final state = (_fleetMappingStatus?['state'] as String?) ?? 'starting';
+    final err = _fleetMappingStatus?['error'] as String?;
+    final preview = _fleetMappingStatus?['preview'] as Map<String, dynamic>?;
+    final poseMap = _fleetMappingStatus?['pose'] as Map<String, dynamic>?;
+    final scanMap = _fleetMappingStatus?['scan'] as Map<String, dynamic>?;
+    final px = (poseMap?['x'] as num?)?.toDouble() ?? robot?.x ?? 0.0;
+    final py = (poseMap?['y'] as num?)?.toDouble() ?? robot?.y ?? 0.0;
+    final pyaw = (poseMap?['yaw'] as num?)?.toDouble() ?? robot?.yaw ?? 0.0;
+
+    final badgeColor = state == 'active'
+        ? Colors.greenAccent
+        : (state == 'error' ? Colors.redAccent : Colors.amberAccent);
 
     return Container(
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          colors: [Color(0xFF1A2332), Color(0xFF0E141E)],
-          radius: 1.1,
-        ),
-      ),
-      child: Center(
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          constraints: const BoxConstraints(maxWidth: 420),
-          decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.3)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.radar_rounded, size: 48, color: Colors.cyanAccent),
-              const SizedBox(height: 12),
-              Text(
-                'Fleet Mapping Active: $robotName',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
+      color: const Color(0xFF0E141E),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_fleetPreviewPng != null)
+            InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 10.0,
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: ((preview?['width'] as num?)?.toDouble() ?? 1.0) /
+                      max(1.0, (preview?['height'] as num?)?.toDouble() ?? 1.0),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.memory(
+                        _fleetPreviewPng!,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.none,
+                      ),
+                      if (preview != null)
+                        CustomPaint(
+                          painter: _FleetMappingOverlayPainter(
+                            meta: preview,
+                            poseX: px,
+                            poseY: py,
+                            poseYaw: pyaw,
+                            scanXy: (scanMap?['xy'] as List?)
+                                    ?.map((e) => (e as num).toDouble())
+                                    .toList() ??
+                                const [],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 6),
-              Text(
-                'Target Floor: $levelName  •  Pose: (${px.toStringAsFixed(2)}, ${py.toStringAsFixed(2)}, ${(pyaw * 180 / pi).toStringAsFixed(0)}°)',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12),
+            )
+          else
+            Center(
+              child: Container(
+                padding: const EdgeInsets.all(24),
+                constraints: const BoxConstraints(maxWidth: 420),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.3)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (state != 'error')
+                      const SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: CircularProgressIndicator(strokeWidth: 3, color: Colors.cyanAccent),
+                      )
+                    else
+                      const Icon(Icons.error_outline_rounded, size: 44, color: Colors.redAccent),
+                    const SizedBox(height: 14),
+                    Text(
+                      state == 'error'
+                          ? 'Mapping Error on $robotName'
+                          : 'Waiting for SLAM OccupancyGrid from $robotName…',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      err ??
+                          'Floor: $levelName  •  SLAM state: $state\nEnsure sim-zenoh-bridge and Gazebo are running.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Drive the robot in Gazebo or using the teleop controls, then tap Save Map.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
+            ),
+          Positioned(
+            top: 68,
+            left: 16,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: badgeColor.withValues(alpha: 0.6)),
               ),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.circle, size: 8, color: badgeColor),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$robotName • $levelName • ${state.toUpperCase()} • (${px.toStringAsFixed(2)}, ${py.toStringAsFixed(2)}, ${(pyaw * 180 / pi).toStringAsFixed(0)}°)',
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1780,5 +1984,89 @@ class _DockInstructionDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+class _FleetMappingOverlayPainter extends CustomPainter {
+  const _FleetMappingOverlayPainter({
+    required this.meta,
+    required this.poseX,
+    required this.poseY,
+    required this.poseYaw,
+    required this.scanXy,
+  });
+
+  final Map<String, dynamic> meta;
+  final double poseX;
+  final double poseY;
+  final double poseYaw;
+  final List<double> scanXy;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final res = (meta['resolution'] as num?)?.toDouble() ?? 0.05;
+    final srcW = (meta['width'] as num?)?.toDouble() ?? 1.0;
+    final srcH = (meta['height'] as num?)?.toDouble() ?? 1.0;
+    double ox = (meta['originX'] as num?)?.toDouble() ?? 0.0;
+    double oy = (meta['originY'] as num?)?.toDouble() ?? 0.0;
+    final origin = meta['origin'];
+    if (meta['originX'] == null && origin is Map) {
+      ox = (origin['x'] as num?)?.toDouble() ?? 0.0;
+      oy = (origin['y'] as num?)?.toDouble() ?? 0.0;
+    } else if (meta['originX'] == null && origin is List && origin.length >= 2) {
+      ox = (origin[0] as num).toDouble();
+      oy = (origin[1] as num).toDouble();
+    }
+    if (res <= 0 || srcW <= 0 || srcH <= 0) return;
+
+    Offset toCanvas(double wx, double wy) {
+      final gx = (wx - ox) / res;
+      final gy = (wy - oy) / res;
+      // Y flipped for PNG (row 0 = top)
+      return Offset(
+        (gx / srcW) * size.width,
+        ((srcH - gy) / srcH) * size.height,
+      );
+    }
+
+    // LiDAR scan points
+    if (scanXy.length >= 2) {
+      final scanPaint = Paint()
+        ..color = Colors.redAccent
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round;
+      for (int i = 0; i + 1 < scanXy.length; i += 2) {
+        final p = toCanvas(scanXy[i], scanXy[i + 1]);
+        canvas.drawCircle(p, 1.8, scanPaint);
+      }
+    }
+
+    // Robot marker + heading arrow
+    final rp = toCanvas(poseX, poseY);
+    final dir = Offset(cos(poseYaw), -sin(poseYaw));
+    final tip = rp + dir * 14;
+    final bodyPaint = Paint()..color = Colors.cyanAccent;
+    final ringPaint = Paint()
+      ..color = Colors.black
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0;
+    canvas.drawCircle(rp, 6.5, bodyPaint);
+    canvas.drawCircle(rp, 6.5, ringPaint);
+    canvas.drawLine(
+      rp,
+      tip,
+      Paint()
+        ..color = Colors.orangeAccent
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _FleetMappingOverlayPainter old) =>
+      old.poseX != poseX ||
+      old.poseY != poseY ||
+      old.poseYaw != poseYaw ||
+      old.scanXy.length != scanXy.length ||
+      old.meta != meta;
 }
 
