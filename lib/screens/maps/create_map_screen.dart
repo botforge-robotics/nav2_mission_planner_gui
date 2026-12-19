@@ -113,7 +113,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   SdkApiService? _api;
 
   SdkApiService? _apiFor(String? ip) {
-    if (ip == null) return null;
+    if (ip == null || ip.trim().isEmpty) return null;
     if (_api == null || _api!.robotIp != ip) _api = SdkApiService(ip);
     return _api;
   }
@@ -632,8 +632,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     if (_velocitySending) return;
     _velocitySending = true;
 
-    final ip = context.read<ConnectionProvider>().robot?.ip;
-    final api = _apiFor(ip);
+    final api = _apiFor(_getRobotIp());
     final fleet = context.read<FleetProvider>();
 
     while (_pendingVelocity != null) {
@@ -670,8 +669,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
       pub.publish(stopTwist);
       return;
     }
-    final ip = context.read<ConnectionProvider>().robot?.ip;
-    final api = _apiFor(ip);
+    final api = _apiFor(_getRobotIp());
     try {
       if (api != null) {
         await api.stopMotion();
@@ -694,7 +692,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     _hasMovedAwayFromDock = false;
     _mappingStartRx = null;
     _mappingStartRy = null;
-    final ip = context.read<ConnectionProvider>().robot?.ip;
+    final ip = _getRobotIp();
     final api = _apiFor(ip);
     if (api == null) {
       final fleet = context.read<FleetProvider>();
@@ -786,8 +784,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   }
 
   Future<void> _save(String name, {required bool overwrite}) async {
-    final ip = context.read<ConnectionProvider>().robot?.ip;
-    final api = _apiFor(ip);
+    final api = _apiFor(_getRobotIp());
     if (api == null) {
       final fleet = context.read<FleetProvider>();
       if (fleet.isFleetMode && fleet.api != null && fleet.robots.isNotEmpty) {
