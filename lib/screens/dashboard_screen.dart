@@ -1876,7 +1876,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                               return DropdownMenuItem<String>(
                                 value: lvl.id,
                                 child: Text(
-                                  lvl.name,
+                                  lvl.elevation == 0 ? '${lvl.name} (Ground Floor)' : '${lvl.name} (${lvl.elevation.toStringAsFixed(0)}m)',
                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                                 ),
                               );
