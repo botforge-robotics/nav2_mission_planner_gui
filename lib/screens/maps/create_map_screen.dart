@@ -959,6 +959,67 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     );
   }
 
+  Widget _buildFleetMappingFallback() {
+    final fleet = context.watch<FleetProvider>();
+    if (!fleet.isFleetMode) {
+      return const Center(child: Text('Not connected.'));
+    }
+    final robot = fleet.robots
+        .where((r) => r.id == _selectedFleetRobotId)
+        .firstOrNull;
+    final robotName = robot?.name ?? 'Fleet Robot';
+    final levelName = _selectedFleetLevelName ?? robot?.levelName ?? 'L1';
+    final px = robot?.x ?? 0.0;
+    final py = robot?.y ?? 0.0;
+    final pyaw = robot?.yaw ?? 0.0;
+
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: RadialGradient(
+          colors: [Color(0xFF1A2332), Color(0xFF0E141E)],
+          radius: 1.1,
+        ),
+      ),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          constraints: const BoxConstraints(maxWidth: 420),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.3)),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.radar_rounded, size: 48, color: Colors.cyanAccent),
+              const SizedBox(height: 12),
+              Text(
+                'Fleet Mapping Active: $robotName',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Target Floor: $levelName  •  Pose: (${px.toStringAsFixed(2)}, ${py.toStringAsFixed(2)}, ${(pyaw * 180 / pi).toStringAsFixed(0)}°)',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Drive the robot in Gazebo or using the teleop controls, then tap Save Map.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopMappingView(
     BuildContext context,
     Ros2? ros2,
@@ -981,7 +1042,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
             child: Container(
               color: colors.surfaceSunken,
               child: ros2 == null
-                  ? const Center(child: Text('Not connected.'))
+                  ? _buildFleetMappingFallback()
                   : ValueListenableBuilder<Set<MapLayer>>(
                       valueListenable: MapLayersController.instance,
                       builder: (context, visibleLayers, _) => OccupancyGridView(
@@ -1312,7 +1373,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
               child: Container(
                 color: colors.surfaceSunken,
                 child: ros2 == null
-                    ? const Center(child: Text('Not connected.'))
+                    ? _buildFleetMappingFallback()
                     : Stack(
                         children: [
                           Positioned.fill(
