@@ -7,6 +7,7 @@ import '../screens/setup/setup_power_screen.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
 import 'design/radiating_icon.dart';
+import 'fleet/fleet_connect_dialog.dart';
 
 /// Shown by [AppShell] in place of the whole nav shell while the app's core
 /// rosbridge connection isn't up yet — every screen behind the shell depends
@@ -229,6 +230,14 @@ class _ConnectingState extends StatelessWidget {
                 foregroundColor: colors.textSecondary,
               ),
             ),
+            TextButton.icon(
+              onPressed: () => showFleetServerConnectDialog(context),
+              icon: const Icon(Icons.hub_rounded, size: 16),
+              label: const Text('Fleet Server'),
+              style: TextButton.styleFrom(
+                foregroundColor: colors.primary,
+              ),
+            ),
           ],
         ),
       ],
@@ -289,6 +298,14 @@ class _ErrorState extends StatelessWidget {
           label: const Text('Reset & Set Up New Robot'),
           style: TextButton.styleFrom(
             foregroundColor: colors.textSecondary,
+          ),
+        ),
+        TextButton.icon(
+          onPressed: () => showFleetServerConnectDialog(context),
+          icon: const Icon(Icons.hub_rounded, size: 18),
+          label: const Text('Connect to Fleet Server'),
+          style: TextButton.styleFrom(
+            foregroundColor: colors.primary,
           ),
         ),
       ],

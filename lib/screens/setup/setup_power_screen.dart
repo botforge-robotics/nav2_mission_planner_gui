@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
+import '../../widgets/fleet/fleet_connect_dialog.dart';
 import 'setup_scaffold.dart';
 import 'setup_wifi_screen.dart';
 
@@ -19,6 +20,9 @@ class SetupPowerScreen extends StatelessWidget {
       onPrimary: () => Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SetupWifiScreen()),
       ),
+      secondaryLabel: 'Fleet Server',
+      onSecondary: () =>
+          showFleetServerConnectDialog(context, navigateToShell: true),
       child: Center(
         child: Container(
           width: 160,
