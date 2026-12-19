@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:nav_msgs/msg.dart' as nav_msgs;
 import 'package:provider/provider.dart';
 import 'package:ros2_api/ros2_api.dart';
 
@@ -12,6 +13,7 @@ import '../widgets/fleet/add_fleet_robot_dialog.dart';
 import '../widgets/fleet/dispatch_fleet_task_dialog.dart';
 import '../services/alerts_controller.dart';
 import '../services/dock_pose_controller.dart';
+import '../services/fleet_level_map_loader.dart';
 import '../services/map_layers_controller.dart';
 import '../services/mode_transition_tracker.dart';
 import '../services/robot_connection_store.dart';
@@ -63,9 +65,11 @@ class DashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final connection = context.watch<ConnectionProvider>();
+    final fleet = context.watch<FleetProvider>();
     final robot = connection.robot;
     final ros2 = connection.ros2;
-    if (!connection.isConnected || robot == null || ros2 == null) {
+    if (!fleet.isFleetMode &&
+        (!connection.isConnected || robot == null || ros2 == null)) {
       return const Scaffold(
         body: Center(
           child: CircularProgressIndicator(),
@@ -88,8 +92,8 @@ class _DashboardContent extends StatefulWidget {
   });
 
   final ConnectionProvider connection;
-  final SavedRobot robot;
-  final Ros2 ros2;
+  final SavedRobot? robot;
+  final Ros2? ros2;
 
   @override
   State<_DashboardContent> createState() => _DashboardContentState();
@@ -101,13 +105,15 @@ class _DashboardContentState extends State<_DashboardContent> {
   Map<String, dynamic>? _activeRobotInteraction;
 
   void _checkUiInteraction(SdkState sdkState) {
+    final robotIp = widget.robot?.ip;
+    if (robotIp == null || robotIp.isEmpty) return;
     if (sdkState.missionStatus == 'waiting_for_user') {
       if (_isShowingUiInteraction) return;
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         if (!mounted || _isShowingUiInteraction) return;
         _isShowingUiInteraction = true;
         try {
-          final api = SdkApiService(widget.robot.ip);
+          final api = SdkApiService(robotIp);
           final inter = await api.fetchActiveUiInteraction();
           if (inter != null && mounted) {
             final p = inter['params'] as Map<String, dynamic>? ?? {};
@@ -258,9 +264,9 @@ class _DashboardContentState extends State<_DashboardContent> {
               label: const Text('Bypass Step', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               onPressed: () async {
                 final id = inter?['interaction_id']?.toString() ?? inter?['node_id']?.toString() ?? '';
-                if (id.isNotEmpty) {
+                if (id.isNotEmpty && (widget.robot?.ip.isNotEmpty ?? false)) {
                   try {
-                    await SdkApiService(widget.robot.ip).submitUiResponse(id, action: 'closed');
+                    await SdkApiService(widget.robot!.ip).submitUiResponse(id, action: 'closed');
                   } catch (_) {}
                 }
               },
@@ -301,13 +307,13 @@ class _DashboardContentState extends State<_DashboardContent> {
                 ));
               },
             ),
-            if (isDesktop)
+            if (isDesktop && widget.robot != null)
               IconButton(
                 icon: const Icon(Icons.mic_none_rounded),
                 tooltip: 'Live Voice Assistant',
                 onPressed: () {
                   Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => VoiceAssistantScreen(robotIp: widget.robot.ip),
+                    builder: (_) => VoiceAssistantScreen(robotIp: widget.robot!.ip),
                   ));
                 },
               ),
@@ -316,133 +322,148 @@ class _DashboardContentState extends State<_DashboardContent> {
         ],
       ),
       body: SafeArea(
-        child: SdkStateBuilder(
-          robotIp: widget.robot.ip,
-          builder: (context, sdkState) {
-            _checkUiInteraction(sdkState);
-            final battery = telemetry.batteryPercentage;
-            final charging =
-                telemetry.chargeStatus == ChargeStatus.charging ||
-                    telemetry.chargeStatus == ChargeStatus.full;
+        child: widget.robot == null
+            ? _buildBody(context, telemetry, isDesktop, fleet, SdkState.unknown)
+            : SdkStateBuilder(
+                robotIp: widget.robot!.ip,
+                builder: (context, sdkState) =>
+                    _buildBody(context, telemetry, isDesktop, fleet, sdkState),
+              ),
+      ),
+    );
+  }
 
-            if (isDesktop) {
-              return Padding(
-                padding: const EdgeInsets.all(AppSpacing.xl),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Left Column (flex: 6): Robot Hero & Large Live Map
-                    Expanded(
-                      flex: 6,
-                      child: ListView(
-                        padding: EdgeInsets.zero,
-                        children: [
-                          if (_activeRobotInteraction != null) ...[
-                            _buildRobotScreenActiveBanner(),
-                            const SizedBox(height: AppSpacing.lg),
-                          ],
-                          if (battery != null &&
-                              battery <= 15 &&
-                              !charging) ...[
-                            _LowBatteryBanner(percentage: battery),
-                            const SizedBox(height: AppSpacing.lg),
-                          ],
-                          _RobotCard(
-                              robot: widget.robot,
-                              telemetry: telemetry,
-                              sdkState: sdkState),
-                          const SizedBox(height: AppSpacing.lg),
-                          _DashboardTasksOverviewCard(robotIp: widget.robot.ip),
-                          const SizedBox(height: AppSpacing.lg),
-                          _MapPreviewCard(
-                            ros2: widget.ros2,
-                            mapName: sdkState.mapName,
-                            sdkMode: sdkState.mode,
-                            robotIp: widget.robot.ip,
-                            height: 440,
-                            interactive: true,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xl),
-                    // Right Column (flex: 4): Telemetry Grid & Alerts Stream
-                    Expanded(
-                      flex: 4,
-                      child: ListView(
-                        padding: EdgeInsets.zero,
-                        children: [
-                          _StatGridDesktop(
-                              telemetry: telemetry, sdkState: sdkState),
-                          const SizedBox(height: AppSpacing.lg),
-                          _AlertsCard(robotIp: widget.robot.ip),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }
+  Widget _buildBody(
+    BuildContext context,
+    RobotTelemetryProvider telemetry,
+    bool isDesktop,
+    FleetProvider fleet,
+    SdkState sdkState,
+  ) {
+    final robotIp = widget.robot?.ip ?? '';
+    _checkUiInteraction(sdkState);
+    final battery = telemetry.batteryPercentage;
+    final charging =
+        telemetry.chargeStatus == ChargeStatus.charging ||
+            telemetry.chargeStatus == ChargeStatus.full;
 
-            var step = 0;
-            Duration nextDelay() =>
-                Duration(milliseconds: 60 * step++);
-
-            return CenteredFormColumn(
-              maxWidth: 720,
+    if (isDesktop) {
+      return Padding(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Left Column (flex: 6): Robot Hero & Large Live Map
+            Expanded(
+              flex: 6,
               child: ListView(
-                padding: const EdgeInsets.all(AppSpacing.lg),
+                padding: EdgeInsets.zero,
                 children: [
                   if (_activeRobotInteraction != null) ...[
                     _buildRobotScreenActiveBanner(),
                     const SizedBox(height: AppSpacing.lg),
                   ],
-                  if (battery != null && battery <= 15 && !charging) ...[
-                    FadeSlideIn(
-                      delay: nextDelay(),
-                      child: _LowBatteryBanner(percentage: battery),
-                    ),
+                  if (battery != null &&
+                      battery <= 15 &&
+                      !charging &&
+                      !fleet.isFleetMode) ...[
+                    _LowBatteryBanner(percentage: battery),
                     const SizedBox(height: AppSpacing.lg),
                   ],
-                  FadeSlideIn(
-                    delay: nextDelay(),
-                    child: _RobotCard(
-                        robot: widget.robot,
-                        telemetry: telemetry,
-                        sdkState: sdkState),
-                  ),
+                  _RobotCard(
+                      robot: widget.robot,
+                      telemetry: telemetry,
+                      sdkState: sdkState),
                   const SizedBox(height: AppSpacing.lg),
-                  FadeSlideIn(
-                    delay: nextDelay(),
-                    child: _DashboardTasksOverviewCard(robotIp: widget.robot.ip),
-                  ),
-                  if (!fleet.isFleetMode) ...[
-                    const SizedBox(height: AppSpacing.lg),
-                    FadeSlideIn(
-                      delay: nextDelay(),
-                      child: _StatRow(
-                          telemetry: telemetry, sdkState: sdkState),
-                    ),
-                  ],
+                  _DashboardTasksOverviewCard(robotIp: robotIp),
                   const SizedBox(height: AppSpacing.lg),
-                  FadeSlideIn(
-                    delay: nextDelay(),
-                    child: _MapPreviewCard(
-                        ros2: widget.ros2,
-                        mapName: sdkState.mapName,
-                        sdkMode: sdkState.mode,
-                        robotIp: widget.robot.ip),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  FadeSlideIn(
-                    delay: nextDelay(),
-                    child: _AlertsCard(robotIp: widget.robot.ip),
+                  _MapPreviewCard(
+                    ros2: widget.ros2,
+                    mapName: sdkState.mapName,
+                    sdkMode: sdkState.mode,
+                    robotIp: robotIp,
+                    height: 440,
+                    interactive: true,
                   ),
                 ],
               ),
-            );
-          },
+            ),
+            const SizedBox(width: AppSpacing.xl),
+            // Right Column (flex: 4): Telemetry Grid & Alerts Stream
+            Expanded(
+              flex: 4,
+              child: ListView(
+                padding: EdgeInsets.zero,
+                children: [
+                  _StatGridDesktop(
+                      telemetry: telemetry, sdkState: sdkState),
+                  const SizedBox(height: AppSpacing.lg),
+                  _AlertsCard(robotIp: robotIp),
+                ],
+              ),
+            ),
+          ],
         ),
+      );
+    }
+
+    var step = 0;
+    Duration nextDelay() => Duration(milliseconds: 60 * step++);
+
+    return CenteredFormColumn(
+      maxWidth: 720,
+      child: ListView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        children: [
+          if (_activeRobotInteraction != null) ...[
+            _buildRobotScreenActiveBanner(),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+          if (battery != null &&
+              battery <= 15 &&
+              !charging &&
+              !fleet.isFleetMode) ...[
+            FadeSlideIn(
+              delay: nextDelay(),
+              child: _LowBatteryBanner(percentage: battery),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
+          FadeSlideIn(
+            delay: nextDelay(),
+            child: _RobotCard(
+                robot: widget.robot,
+                telemetry: telemetry,
+                sdkState: sdkState),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          FadeSlideIn(
+            delay: nextDelay(),
+            child: _DashboardTasksOverviewCard(robotIp: robotIp),
+          ),
+          if (!fleet.isFleetMode) ...[
+            const SizedBox(height: AppSpacing.lg),
+            FadeSlideIn(
+              delay: nextDelay(),
+              child: _StatRow(
+                  telemetry: telemetry, sdkState: sdkState),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.lg),
+          FadeSlideIn(
+            delay: nextDelay(),
+            child: _MapPreviewCard(
+                ros2: widget.ros2,
+                mapName: sdkState.mapName,
+                sdkMode: sdkState.mode,
+                robotIp: robotIp),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          FadeSlideIn(
+            delay: nextDelay(),
+            child: _AlertsCard(robotIp: robotIp),
+          ),
+        ],
       ),
     );
   }
@@ -481,7 +502,7 @@ class _RobotCard extends StatelessWidget {
   const _RobotCard(
       {required this.robot, required this.telemetry, required this.sdkState});
 
-  final SavedRobot robot;
+  final SavedRobot? robot;
   final RobotTelemetryProvider telemetry;
   final SdkState sdkState;
 
@@ -727,7 +748,7 @@ class _RobotCard extends StatelessWidget {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(robot.name,
+                          Text(robot?.name ?? 'NavPro Mini',
                               style: Theme.of(context).textTheme.headlineSmall),
                           const SizedBox(height: 6),
                           Row(
@@ -828,6 +849,7 @@ class _DashboardTasksOverviewCardState extends State<_DashboardTasksOverviewCard
   }
 
   Future<void> _loadLocalTasks() async {
+    if (widget.robotIp.isEmpty) return;
     try {
       final api = SdkApiService(widget.robotIp);
       final list = await api.listSchedules();
@@ -1710,7 +1732,7 @@ class _MapPreviewCard extends StatefulWidget {
     this.interactive = false,
   });
 
-  final Ros2 ros2;
+  final Ros2? ros2;
   final String? mapName;
   final String? sdkMode;
   final String robotIp;
@@ -1723,22 +1745,41 @@ class _MapPreviewCard extends StatefulWidget {
 
 class _MapPreviewCardState extends State<_MapPreviewCard> {
   ({double x, double y, double theta})? _dockPose;
+  nav_msgs.OccupancyGrid? _fleetGrid;
+  String? _loadedFleetLevelId;
   bool _gridLoaded = false;
   bool _enableInteractions = false;
+
+  Future<void> _syncFleetGrid(FleetProvider fleet) async {
+    if (!fleet.isFleetMode) return;
+    final lvl = fleet.selectedLevel;
+    if (lvl == null || lvl.id == _loadedFleetLevelId) return;
+    _loadedFleetLevelId = lvl.id;
+    final grid = await FleetLevelMapLoader.loadLevelGrid(fleet, lvl);
+    if (!mounted || fleet.selectedLevelId != lvl.id) return;
+    if (grid != null) {
+      setState(() {
+        _fleetGrid = grid;
+        _gridLoaded = true;
+      });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     DockPoseController.instance.addListener(_onDockPoseChanged);
     RoadNetworkController.instance.addListener(_onDockPoseChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadDockPose();
-      DockPoseController.instance.refresh(SdkApiService(widget.robotIp));
-      ZonesController.instance
-          .refresh(SdkApiService(widget.robotIp), map: widget.mapName);
-      RoadNetworkController.instance
-          .refresh(SdkApiService(widget.robotIp), map: widget.mapName);
-    });
+    if (widget.robotIp.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _loadDockPose();
+        DockPoseController.instance.refresh(SdkApiService(widget.robotIp));
+        ZonesController.instance
+            .refresh(SdkApiService(widget.robotIp), map: widget.mapName);
+        RoadNetworkController.instance
+            .refresh(SdkApiService(widget.robotIp), map: widget.mapName);
+      });
+    }
   }
 
   void _onDockPoseChanged() {
@@ -1773,7 +1814,12 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
   Widget build(BuildContext context) {
     final telemetry = context.watch<RobotTelemetryProvider>();
     final fleet = context.watch<FleetProvider>();
-    final api = SdkApiService(widget.robotIp);
+    if (fleet.isFleetMode && fleet.selectedLevelId != _loadedFleetLevelId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncFleetGrid(fleet);
+      });
+    }
+    final api = widget.robotIp.isNotEmpty ? SdkApiService(widget.robotIp) : null;
 
     return ValueListenableBuilder<String?>(
       valueListenable: ModeTransitionTracker.instance.transitioningTo,
@@ -1781,7 +1827,9 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
         final isStoppingMapping =
             transitioningTo == 'idle' || transitioningTo == 'navigation';
         final isCurrentlyMapping = _isMappingActive && !isStoppingMapping;
-        final hasActiveNav = _isNavigating && !isStoppingMapping;
+        final hasActiveNav =
+            (_isNavigating || (fleet.isFleetMode && _fleetGrid != null)) &&
+                !isStoppingMapping;
         final showNoActiveMap = !isStoppingMapping && !isCurrentlyMapping && !hasActiveNav;
 
         // Derive card title
@@ -1925,7 +1973,8 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                   builder: (context, visibleLayers, _) =>
                                       OccupancyGridView(
                                     ros2: widget.ros2,
-                                        mapName: widget.mapName,
+                                    overrideGrid: fleet.isFleetMode ? _fleetGrid : null,
+                                    mapName: widget.mapName,
                                         interactive: widget.interactive && _enableInteractions,
                                     isMapping: isCurrentlyMapping,
                                     showDock: visibleLayers
@@ -1973,7 +2022,11 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                     child: _NoActiveMapPrompt(robotIp: widget.robotIp),
                                   ),
                                 ),
-                              if (!telemetry.localized && hasActiveNav && !showNoActiveMap)
+                              if (!telemetry.localized &&
+                                  hasActiveNav &&
+                                  !showNoActiveMap &&
+                                  api != null &&
+                                  !fleet.isFleetMode)
                                     Positioned(
                                       left: AppSpacing.xs,
                                       right: AppSpacing.xs,
