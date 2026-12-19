@@ -2037,25 +2037,69 @@ class _FleetMappingOverlayPainter extends CustomPainter {
       }
     }
 
-    // Robot marker + heading arrow
+    // Robot marker matching OccupancyGridView._drawRobotMarker (dev branch style)
     final rp = toCanvas(poseX, poseY);
-    final dir = Offset(cos(poseYaw), -sin(poseYaw));
-    final tip = rp + dir * 14;
-    final bodyPaint = Paint()..color = Colors.cyanAccent;
-    final ringPaint = Paint()
-      ..color = Colors.black
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    canvas.drawCircle(rp, 6.5, bodyPaint);
-    canvas.drawCircle(rp, 6.5, ringPaint);
-    canvas.drawLine(
+    const color = Color(0xFF2563EB);
+    const r = 8.0;
+    const coneR = 22.0;
+    const coneHalfAngle = 0.52;
+    const segments = 16;
+
+    // 1. Soft wide orientation headlight cone
+    final conePath = Path()..moveTo(rp.dx, rp.dy);
+    for (var i = 0; i <= segments; i++) {
+      final t = -coneHalfAngle + (2 * coneHalfAngle) * (i / segments);
+      final angle = poseYaw + t;
+      conePath.lineTo(rp.dx + coneR * cos(angle), rp.dy - coneR * sin(angle));
+    }
+    conePath.close();
+    canvas.drawPath(conePath, Paint()..color = color.withValues(alpha: 0.25));
+
+    // 2. Chassis outer shadow ring
+    canvas.drawCircle(
       rp,
-      tip,
-      Paint()
-        ..color = Colors.orangeAccent
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round,
+      r + 2.5,
+      Paint()..color = Colors.black.withValues(alpha: 0.35),
     );
+
+    // 3. Robot chassis body disc + white border
+    canvas.drawCircle(rp, r, Paint()..color = color);
+    canvas.drawCircle(
+      rp,
+      r,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+
+    // 4. Prominent forward-pointing arrow chevron
+    const arrowTipDist = r + 8.0;
+    const arrowBaseDist = r * 0.15;
+    const arrowWingDist = r * 0.95;
+    const arrowWingAngle = 0.70;
+    final tip = rp + Offset(arrowTipDist * cos(poseYaw), -arrowTipDist * sin(poseYaw));
+    final leftWing = rp +
+        Offset(arrowWingDist * cos(poseYaw + arrowWingAngle),
+            -arrowWingDist * sin(poseYaw + arrowWingAngle));
+    final rightWing = rp +
+        Offset(arrowWingDist * cos(poseYaw - arrowWingAngle),
+            -arrowWingDist * sin(poseYaw - arrowWingAngle));
+    final base = rp + Offset(arrowBaseDist * cos(poseYaw), -arrowBaseDist * sin(poseYaw));
+    final arrowPath = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(leftWing.dx, leftWing.dy)
+      ..lineTo(base.dx, base.dy)
+      ..lineTo(rightWing.dx, rightWing.dy)
+      ..close();
+    canvas.drawPath(
+      arrowPath,
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.5)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+    canvas.drawPath(arrowPath, Paint()..color = Colors.white);
   }
 
   @override
