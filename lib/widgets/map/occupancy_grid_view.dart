@@ -2852,9 +2852,42 @@ class _OccupancyGridPainter extends CustomPainter {
         pinIcon = Icons.place_rounded;
       }
 
+      String displayLabel = name;
+      if (isCharger && fleetRobots != null && fleetRobots!.isNotEmpty) {
+        final dockKey = (loc['dockName'] as String?)?.trim();
+        final assigned = fleetRobots!.where((r) {
+          final dw = r.dockWaypoint?.trim();
+          if (dw == null || dw.isEmpty) return false;
+          return dw == name || (dockKey != null && dockKey.isNotEmpty && dw == dockKey);
+        }).toList();
+        if (assigned.isNotEmpty) {
+          final names = assigned.map((r) => r.name).join(', ');
+          displayLabel = name.isNotEmpty ? '$name [$names]' : '[$names]';
+          final lx = (loc['x'] as num).toDouble();
+          final ly = (loc['y'] as num).toDouble();
+          final anyDocked = assigned.any((r) {
+            if (r.isCharging) return true;
+            if (r.x == null || r.y == null) return false;
+            final dx = r.x! - lx;
+            final dy = r.y! - ly;
+            return (dx * dx + dy * dy) <= (0.65 * 0.65);
+          });
+          if (anyDocked) {
+            canvas.drawCircle(
+              center,
+              15.0 * markerScale,
+              Paint()
+                ..color = const Color(0xFF10B981)
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 2.5 * markerScale,
+            );
+          }
+        }
+      }
+
       _drawPin(canvas, center, pinColor, pinIcon, sizeScale: markerScale);
-      if (name.isNotEmpty) {
-        _drawPinLabel(canvas, center, name, sizeScale: markerScale);
+      if (displayLabel.isNotEmpty) {
+        _drawPinLabel(canvas, center, displayLabel, sizeScale: markerScale);
       }
     }
 

@@ -25,6 +25,8 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
   final _passController = TextEditingController(text: 'navpro-admin');
   bool _obscurePassword = true;
   bool _isConnecting = false;
+  List<Map<String, dynamic>> _buildingDocks = [];
+  bool _docksLoaded = false;
 
   @override
   void initState() {
@@ -34,6 +36,43 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
         ? fleet.fleetServerHost!
         : 'localhost';
     _portController.text = fleet.fleetServerPort.toString();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadBuildingDocks());
+  }
+
+  Future<void> _loadBuildingDocks() async {
+    final fleet = context.read<FleetProvider>();
+    if (!fleet.isFleetMode || fleet.api == null || !fleet.isAuthenticated) return;
+    try {
+      final buildings = await fleet.api!.getBuildings();
+      if (buildings.isEmpty) return;
+      final graph = await fleet.api!.getBuildingGraph(buildings.first['id'] as String);
+      final raw = graph['waypoints'] as List? ?? const [];
+      final docks = <Map<String, dynamic>>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final w = Map<String, dynamic>.from(item);
+        final name = (w['name'] ?? '').toString();
+        final lower = name.toLowerCase();
+        final isCharger = w['is_charger'] == true ||
+            w['isCharger'] == true ||
+            lower.contains('dock') ||
+            lower.contains('charge');
+        if (!isCharger) continue;
+        docks.add({
+          'name': name,
+          'dockName': (w['dock_name'] ?? w['dockName'])?.toString(),
+          'levelName': (w['levelName'] ?? w['level_name'] ?? w['level'] ?? 'L1').toString(),
+          'x': (w['x'] as num?)?.toDouble() ?? 0.0,
+          'y': (w['y'] as num?)?.toDouble() ?? 0.0,
+        });
+      }
+      if (mounted) {
+        setState(() {
+          _buildingDocks = docks;
+          _docksLoaded = true;
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -586,6 +625,9 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                   ...fleet.robots.map((r) => _buildRobotTile(context, fleet, r)),
 
                 const SizedBox(height: 24),
+                _buildDocksSection(context, fleet),
+
+                const SizedBox(height: 24),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -714,16 +756,173 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
     );
   }
 
+  Widget _buildDocksSection(BuildContext context, FleetProvider fleet) {
+    if (!_docksLoaded && fleet.isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadBuildingDocks());
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Docks & Robot Assignments',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              tooltip: 'Refresh docks from traffic graph',
+              onPressed: _loadBuildingDocks,
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (_buildingDocks.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'No charger/dock waypoints defined yet. Open Traffic Editor on a floor map and mark a waypoint as "Is Charging Station" to place a dock.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+            ),
+          )
+        else
+          ..._buildingDocks.map((dock) {
+            final dockName = dock['name'] as String;
+            final dockAlias = dock['dockName'] as String?;
+            final lvlName = dock['levelName'] as String;
+            final dx = (dock['x'] as double).toStringAsFixed(2);
+            final dy = (dock['y'] as double).toStringAsFixed(2);
+            final assigned = fleet.robots.where((r) {
+              final dw = r.dockWaypoint?.trim();
+              if (dw == null || dw.isEmpty) return false;
+              return dw == dockName || (dockAlias != null && dw == dockAlias);
+            }).toList();
+            final dockedNow = assigned.where((r) {
+              if (r.isCharging) return true;
+              if (r.x == null || r.y == null) return false;
+              final ddx = r.x! - (dock['x'] as double);
+              final ddy = r.y! - (dock['y'] as double);
+              return (ddx * ddx + ddy * ddy) <= 0.65 * 0.65;
+            }).toList();
+
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: dockedNow.isNotEmpty
+                      ? Colors.green.withValues(alpha: 0.15)
+                      : Colors.amber.withValues(alpha: 0.15),
+                  child: Icon(
+                    Icons.ev_station_rounded,
+                    color: dockedNow.isNotEmpty ? Colors.green : Colors.amber.shade800,
+                  ),
+                ),
+                title: Row(
+                  children: [
+                    Text(dockName, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.blueGrey.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(lvlName, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+                subtitle: Text(
+                  assigned.isEmpty
+                      ? '($dx, $dy) • Unassigned'
+                      : '($dx, $dy) • Assigned: ${assigned.map((r) => r.name).join(', ')}'
+                        '${dockedNow.isNotEmpty ? ' • At Dock: ${dockedNow.map((r) => r.name).join(', ')}' : ''}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: fleet.robots.isEmpty
+                    ? null
+                    : OutlinedButton(
+                        onPressed: () => _showAssignRobotToDockDialog(context, fleet, dockName, lvlName),
+                        child: const Text('Assign', style: TextStyle(fontSize: 11)),
+                      ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Future<void> _showAssignRobotToDockDialog(
+    BuildContext context,
+    FleetProvider fleet,
+    String dockName,
+    String levelName,
+  ) async {
+    String? chosenRobotId = fleet.robots.isNotEmpty ? fleet.robots.first.id : null;
+    final matchingLevel = fleet.levels.where((l) => l.name == levelName).firstOrNull;
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text('Assign Robot to $dockName'),
+          content: DropdownButtonFormField<String>(
+            initialValue: chosenRobotId,
+            decoration: const InputDecoration(labelText: 'Robot'),
+            items: fleet.robots
+                .map((r) => DropdownMenuItem(
+                      value: r.id,
+                      child: Text('${r.name} (current: ${r.dockWaypoint ?? 'None'})'),
+                    ))
+                .toList(),
+            onChanged: (v) => setDlg(() => chosenRobotId = v),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: chosenRobotId == null
+                  ? null
+                  : () async {
+                      Navigator.pop(ctx);
+                      await fleet.updateRobot(
+                        robotId: chosenRobotId!,
+                        levelId: matchingLevel?.id,
+                        dockWaypoint: dockName,
+                        homeWaypoint: dockName,
+                      );
+                    },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showCommissionDialog(BuildContext context, FleetProvider fleet, FleetRobotInfo robot) {
     String? selectedFleetId = fleet.fleets.isNotEmpty ? fleet.fleets.first.id : null;
     String? selectedLevelId = fleet.levels.isNotEmpty ? fleet.levels.first.id : null;
     final nameCtrl = TextEditingController(text: robot.name);
-    final chargerCtrl = TextEditingController(text: 'charger_1');
+    final chargerCtrl = TextEditingController(text: robot.dockWaypoint ?? 'charger_1');
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlgState) => AlertDialog(
+        builder: (ctx, setDlgState) {
+          final selLevelName = fleet.levels
+              .where((l) => l.id == selectedLevelId)
+              .map((l) => l.name)
+              .firstOrNull;
+          final levelDocks = _buildingDocks
+              .where((d) => selLevelName == null || d['levelName'] == selLevelName)
+              .map((d) => d['name'] as String)
+              .toSet()
+              .toList();
+          if (levelDocks.isNotEmpty && !levelDocks.contains(chargerCtrl.text.trim())) {
+            chargerCtrl.text = levelDocks.first;
+          }
+          return AlertDialog(
           title: Text('Commission ${robot.name}'),
           content: SingleChildScrollView(
             child: Column(
@@ -754,6 +953,23 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                     onChanged: (val) => setDlgState(() => selectedLevelId = val),
                   ),
                 const SizedBox(height: 12),
+                if (levelDocks.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: levelDocks.contains(chargerCtrl.text.trim())
+                        ? chargerCtrl.text.trim()
+                        : levelDocks.first,
+                    decoration: const InputDecoration(labelText: 'Select Dock / Charger'),
+                    items: levelDocks
+                        .map((d) => DropdownMenuItem(value: d, child: Text(d)))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setDlgState(() => chargerCtrl.text = val);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 TextField(
                   controller: chargerCtrl,
                   decoration: const InputDecoration(
@@ -787,7 +1003,8 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
               child: const Text('Activate & Start Nav'),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
   }

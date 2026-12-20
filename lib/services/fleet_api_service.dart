@@ -218,6 +218,21 @@ class FleetApiService {
     await _post('/api/v1/robots/$robotId/decommission');
   }
 
+  Future<void> updateRobot(
+    String robotId, {
+    String? levelId,
+    String? dockWaypoint,
+    String? homeWaypoint,
+    String? name,
+  }) async {
+    await _put('/api/v1/robots/$robotId', body: {
+      if (levelId != null && levelId.isNotEmpty) 'levelId': levelId,
+      if (dockWaypoint != null) 'dockWaypoint': dockWaypoint,
+      if (homeWaypoint != null) 'homeWaypoint': homeWaypoint,
+      if (name != null && name.isNotEmpty) 'name': name,
+    });
+  }
+
   Future<FleetRobotInfo> createRobot({
     required String serial,
     required String name,

@@ -14,6 +14,7 @@ import '../widgets/fleet/dispatch_fleet_task_dialog.dart';
 import '../services/alerts_controller.dart';
 import '../services/dock_pose_controller.dart';
 import '../services/fleet_level_map_loader.dart';
+import '../services/locations_controller.dart';
 import '../services/map_layers_controller.dart';
 import '../services/mode_transition_tracker.dart';
 import '../services/robot_connection_store.dart';
@@ -1755,6 +1756,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
     final lvl = fleet.selectedLevel;
     if (lvl == null || lvl.id == _loadedFleetLevelId) return;
     _loadedFleetLevelId = lvl.id;
+    LocationsController.instance.refreshFromFleet(fleet, levelName: lvl.name);
     final grid = await FleetLevelMapLoader.loadLevelGrid(fleet, lvl);
     if (!mounted || fleet.selectedLevelId != lvl.id) return;
     if (grid != null) {
@@ -1971,14 +1973,20 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                   valueListenable:
                                       MapLayersController.instance,
                                   builder: (context, visibleLayers, _) =>
-                                      OccupancyGridView(
-                                    ros2: widget.ros2,
-                                    overrideGrid: fleet.isFleetMode ? _fleetGrid : null,
-                                    mapName: widget.mapName,
-                                        interactive: widget.interactive && _enableInteractions,
-                                    isMapping: isCurrentlyMapping,
-                                    showDock: visibleLayers
-                                        .contains(MapLayer.dock),
+                                      ValueListenableBuilder<List<Map<String, dynamic>>?>(
+                                    valueListenable: LocationsController.instance,
+                                    builder: (context, locs, _) =>
+                                        OccupancyGridView(
+                                      ros2: widget.ros2,
+                                      overrideGrid: fleet.isFleetMode ? _fleetGrid : null,
+                                      mapName: widget.mapName,
+                                      interactive: widget.interactive && _enableInteractions,
+                                      isMapping: isCurrentlyMapping,
+                                      locations: visibleLayers.contains(MapLayer.locations)
+                                          ? (locs ?? const [])
+                                          : const [],
+                                      showDock: visibleLayers
+                                          .contains(MapLayer.dock),
                                     showPath: visibleLayers
                                         .contains(MapLayer.path),
                                     showLaserScan: visibleLayers
@@ -2012,6 +2020,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                         });
                                       }
                                     },
+                                    ),
                                   ),
                                 ),
                               ),

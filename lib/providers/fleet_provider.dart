@@ -417,6 +417,25 @@ class FleetProvider extends ChangeNotifier {
     await refreshFleet();
   }
 
+  Future<void> updateRobot({
+    required String robotId,
+    String? levelId,
+    String? dockWaypoint,
+    String? homeWaypoint,
+    String? name,
+  }) async {
+    final api = _api;
+    if (api == null) return;
+    await api.updateRobot(
+      robotId,
+      levelId: levelId,
+      dockWaypoint: dockWaypoint,
+      homeWaypoint: homeWaypoint,
+      name: name,
+    );
+    await refreshFleet();
+  }
+
   Future<void> deleteRobot(String robotId) async {
     final api = _api;
     if (api == null) return;

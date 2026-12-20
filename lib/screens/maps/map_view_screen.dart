@@ -123,9 +123,15 @@ class _MapViewScreenState extends State<MapViewScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final fleet = context.read<FleetProvider>();
+      if (fleet.isFleetMode) {
+        LocationsController.instance.refreshFromFleet(fleet);
+      }
       final api = _apiFor(context.read<ConnectionProvider>().robot?.ip);
       if (api != null) {
-        LocationsController.instance.refresh(api);
+        if (!fleet.isFleetMode) {
+          LocationsController.instance.refresh(api);
+        }
         _loadActiveMapAndZones(api);
       }
       _loadDockPose();

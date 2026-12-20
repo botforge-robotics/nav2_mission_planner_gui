@@ -29,7 +29,8 @@ class FleetLevelMapLoader {
     bool forceRefresh = false,
   }) async {
     if (level.imageUrl.isEmpty) return null;
-    final cacheKey = '${level.id}:${level.imageUrl}';
+    final cacheKey =
+        '${level.id}:${level.imageUrl}:${level.originX}:${level.originY}:${level.metersPerPixel}';
     if (!forceRefresh && _cache.containsKey(cacheKey)) {
       return _cache[cacheKey];
     }
