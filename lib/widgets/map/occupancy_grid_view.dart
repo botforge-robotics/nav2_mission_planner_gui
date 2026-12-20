@@ -2893,7 +2893,6 @@ class _OccupancyGridPainter extends CustomPainter {
     if (zones.isNotEmpty) _drawZones(canvas);
     if (drawingLaneMode) _drawLaneDraft(canvas);
     if (showRoadNetwork && roadNetwork != null) _drawRoadNetwork(canvas);
-    _drawFleetRobotTrails(canvas);
 
 
     for (final loc in locations) {
@@ -3545,44 +3544,21 @@ class _OccupancyGridPainter extends CustomPainter {
     return (p - proj).distance;
   }
 
-  void _drawFleetRobotTrails(Canvas canvas) {
-    if (fleetRobotTrails.isEmpty) return;
-    for (final entry in fleetRobotTrails.entries) {
-      final pts = entry.value;
-      if (pts.length < 2) continue;
-      final isSelected = entry.key == selectedFleetRobotId;
-      final path = Path();
-      final firstPx = _worldToPixel(grid, pts.first.dx, pts.first.dy);
-      path.moveTo(firstPx.dx, firstPx.dy);
-      for (int i = 1; i < pts.length; i++) {
-        final px = _worldToPixel(grid, pts[i].dx, pts[i].dy);
-        path.lineTo(px.dx, px.dy);
-      }
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = (isSelected
-                  ? const Color(0xFF2563EB)
-                  : const Color(0xFF06B6D4))
-              .withValues(alpha: 0.25)
-          ..strokeWidth = 6.0 * markerScale
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..style = PaintingStyle.stroke,
-      );
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = (isSelected
-                  ? const Color(0xFF38BDF8)
-                  : const Color(0xFF22D3EE))
-              .withValues(alpha: 0.85)
-          ..strokeWidth = 2.4 * markerScale
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..style = PaintingStyle.stroke,
-      );
+  static Color _colorForRobot(String nameOrId) {
+    const palette = <Color>[
+      Color(0xFF2563EB), // Blue (mini_1)
+      Color(0xFF10B981), // Emerald (mini_2)
+      Color(0xFF8B5CF6), // Violet (mini_3)
+      Color(0xFFF59E0B), // Amber (mini_4)
+      Color(0xFFEC4899), // Pink
+      Color(0xFF06B6D4), // Cyan
+    ];
+    final m = RegExp(r'(\d+)$').firstMatch(nameOrId);
+    if (m != null) {
+      final idx = int.tryParse(m.group(1)!) ?? 1;
+      return palette[(idx - 1).abs() % palette.length];
     }
+    return palette[nameOrId.hashCode.abs() % palette.length];
   }
 
   void _drawRoadNetwork(Canvas canvas) {
@@ -3590,27 +3566,31 @@ class _OccupancyGridPainter extends CustomPainter {
     if (rn == null || rn.nodes.isEmpty) return;
     final nMap = rn.nodeMap;
 
-    // Identify active road-network segments & crossing nodes currently
-    // traversed by moving / off-dock robots.
-    final activeEdgeIds = <int>{};
-    final activeNodeIds = <int>{};
-    final activeRobotPoints = <Offset>[];
+    // Identify active road-network segments & crossing nodes per robot,
+    // colored distinctly for each robot.
+    final activeEdgeColors = <int, Color>{};
+    final activeNodeColors = <int, Color>{};
+    final activeRobots = <({Offset pos, Color color})>[];
     if (fleetRobots != null && fleetRobots!.isNotEmpty) {
       for (final r in fleetRobots!) {
         if (r.x == null || r.y == null) continue;
         final isTaskActive = activeFleetRobotNames.contains(r.name) ||
             activeFleetRobotNames.contains(r.id);
         if (isTaskActive) {
-          activeRobotPoints.add(Offset(r.x!, r.y!));
+          activeRobots.add((
+            pos: Offset(r.x!, r.y!),
+            color: _colorForRobot(r.name.isNotEmpty ? r.name : r.id),
+          ));
         }
       }
     } else if (pose != null && path != null && path!.poses.isNotEmpty) {
-      activeRobotPoints.add(
-        Offset(pose!.pose.pose.position.x, pose!.pose.pose.position.y),
-      );
+      activeRobots.add((
+        pos: Offset(pose!.pose.pose.position.x, pose!.pose.pose.position.y),
+        color: const Color(0xFF0EA5E9),
+      ));
     }
 
-    for (final rp in activeRobotPoints) {
+    for (final ar in activeRobots) {
       RoadEdge? bestEdge;
       double bestDist = 0.75; // meters
       for (final edge in rn.edges) {
@@ -3618,7 +3598,7 @@ class _OccupancyGridPainter extends CustomPainter {
         final end = nMap[edge.endId];
         if (start == null || end == null) continue;
         final d = _pointToSegmentDist(
-          rp,
+          ar.pos,
           Offset(start.x, start.y),
           Offset(end.x, end.y),
         );
@@ -3628,9 +3608,9 @@ class _OccupancyGridPainter extends CustomPainter {
         }
       }
       if (bestEdge != null) {
-        activeEdgeIds.add(bestEdge.id);
-        activeNodeIds.add(bestEdge.startId);
-        activeNodeIds.add(bestEdge.endId);
+        activeEdgeColors[bestEdge.id] = ar.color;
+        activeNodeColors[bestEdge.startId] = ar.color;
+        activeNodeColors[bestEdge.endId] = ar.color;
       }
     }
 
@@ -3643,14 +3623,15 @@ class _OccupancyGridPainter extends CustomPainter {
       final p1 = _worldToPixel(grid, start.x, start.y);
       final p2 = _worldToPixel(grid, end.x, end.y);
       final isEdgeSelected = edge.id == selectedRoadEdgeId;
-      final isEdgeActive = activeEdgeIds.contains(edge.id);
+      final activeColor = activeEdgeColors[edge.id];
+      final isEdgeActive = activeColor != null;
 
       if (isEdgeActive) {
         canvas.drawLine(
           p1,
           p2,
           Paint()
-            ..color = const Color(0xFF38BDF8).withValues(alpha: 0.32)
+            ..color = activeColor.withValues(alpha: 0.30)
             ..strokeWidth = 9.0 * markerScale
             ..strokeCap = StrokeCap.round
             ..style = PaintingStyle.stroke,
@@ -3659,9 +3640,7 @@ class _OccupancyGridPainter extends CustomPainter {
 
       final edgeColor = isEdgeSelected
           ? const Color(0xFFF59E0B)
-          : (isEdgeActive
-              ? const Color(0xFF0EA5E9)
-              : const Color(0xFF10B981));
+          : (activeColor ?? const Color(0xFF10B981));
       final edgePaint = Paint()
         ..color = edgeColor
         ..strokeWidth =
@@ -3697,7 +3676,8 @@ class _OccupancyGridPainter extends CustomPainter {
     for (final node in rn.nodes) {
       final pos = _worldToPixel(grid, node.x, node.y);
       final isNodeSelected = node.id == selectedRoadNodeId;
-      final isNodeActive = activeNodeIds.contains(node.id);
+      final activeNodeColor = activeNodeColors[node.id];
+      final isNodeActive = activeNodeColor != null;
       final radius = (isNodeSelected || isNodeActive ? 9.5 : 7.5) * markerScale;
 
       // Glow / outer halo if selected or active crossing
@@ -3708,7 +3688,7 @@ class _OccupancyGridPainter extends CustomPainter {
           Paint()
             ..color = (isNodeSelected
                     ? const Color(0xFFF59E0B)
-                    : const Color(0xFF38BDF8))
+                    : activeNodeColor!)
                 .withValues(alpha: 0.42),
         );
       }
@@ -3717,9 +3697,7 @@ class _OccupancyGridPainter extends CustomPainter {
       final outerPaint = Paint()
         ..color = isNodeSelected
             ? const Color(0xFFF59E0B)
-            : (isNodeActive
-                ? const Color(0xFF0EA5E9)
-                : const Color(0xFF10B981))
+            : (activeNodeColor ?? const Color(0xFF10B981))
         ..style = PaintingStyle.fill;
       canvas.drawCircle(pos, radius + 1.8 * markerScale, outerPaint);
 
