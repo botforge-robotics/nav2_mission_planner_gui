@@ -264,9 +264,20 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
           robotName: _selectedRobotName,
         );
       } else if (_mode == 'dock') {
-        final dockName = _dockController.text.trim();
+        final targetRobot = _selectedRobotName != null
+            ? fleet.robots
+                .where((r) => r.name == _selectedRobotName)
+                .firstOrNull
+            : fleet.robots.firstOrNull;
+        if (targetRobot == null) {
+          throw Exception('Please select a robot to send to its dock.');
+        }
+        final dockName = (targetRobot.dockWaypoint?.trim().isNotEmpty == true)
+            ? targetRobot.dockWaypoint!.trim()
+            : _dockController.text.trim();
         if (dockName.isEmpty) {
-          throw Exception('Please select or enter a dock / charger waypoint.');
+          throw Exception(
+              'No charger dock assigned to ${targetRobot.name}. Assign one in Fleet Settings.');
         }
         await fleet.dispatchRmfTask(
           category: 'patrol',
@@ -275,7 +286,7 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
             'rounds': 1,
           },
           fleetName: _selectedFleetName,
-          robotName: _selectedRobotName,
+          robotName: targetRobot.name,
         );
       } else if (_mode == 'delivery') {
         final pickup = _pickupController.text.trim();
@@ -665,7 +676,13 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                     avatar: const Icon(Icons.ev_station_outlined, size: 17),
                     label: const Text('Dock / Charge'),
                     selected: _mode == 'dock',
-                    onSelected: (_) => setState(() => _mode = 'dock'),
+                    onSelected: (_) => setState(() {
+                      _mode = 'dock';
+                      if (_selectedRobotName == null &&
+                          fleet.robots.isNotEmpty) {
+                        _selectedRobotName = fleet.robots.first.name;
+                      }
+                    }),
                   ),
                   ChoiceChip(
                     avatar: const Icon(Icons.local_shipping_outlined, size: 17),
@@ -721,48 +738,26 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                 const SizedBox(height: 12),
               ],
 
-              // Mode 0b: Return to Dock / Charger
+              // Mode 0b: Return to Dock / Charger (select robot, auto-uses its dock)
               if (_mode == 'dock') ...[
-                const Text('Charging Dock', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const Text('Robot to Dock', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                 const SizedBox(height: 8),
-                Builder(
-                  builder: (context) {
-                    final chargers = locations
-                        .where((l) => l['isCharger'] == true)
-                        .toList();
-                    final dockOptions = chargers.isNotEmpty ? chargers : locations;
-                    if (dockOptions.isNotEmpty) {
-                      return DropdownButtonFormField<String>(
-                        initialValue: dockOptions.any((l) => l['name'] == _dockController.text)
-                            ? _dockController.text
-                            : null,
-                        decoration: const InputDecoration(
-                          labelText: 'Dock / Charger Waypoint *',
-                          prefixIcon: Icon(Icons.ev_station_rounded, color: Colors.amber),
-                        ),
-                        hint: Text(_dockController.text.isNotEmpty ? _dockController.text : 'Select Dock'),
-                        items: dockOptions.map((loc) {
-                          final name = loc['name'] as String? ?? 'Dock';
-                          final lvl = loc['levelName']?.toString();
-                          final label = (lvl != null && lvl.isNotEmpty)
-                              ? '$name [$lvl]'
-                              : name;
-                          return DropdownMenuItem(value: name, child: Text(label));
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) setState(() => _dockController.text = val);
-                        },
-                      );
-                    }
-                    return TextField(
-                      controller: _dockController,
-                      decoration: const InputDecoration(
-                        labelText: 'Dock / Charger Waypoint *',
-                        hintText: 'e.g. dock_mini_1',
-                        prefixIcon: Icon(Icons.ev_station_rounded, color: Colors.amber),
-                      ),
-                    );
-                  },
+                DropdownButtonFormField<String>(
+                  initialValue: fleet.robots.any((r) => r.name == _selectedRobotName)
+                      ? _selectedRobotName
+                      : (fleet.robots.isNotEmpty ? fleet.robots.first.name : null),
+                  decoration: const InputDecoration(
+                    labelText: 'Select Robot *',
+                    prefixIcon: Icon(Icons.smart_toy_outlined, color: Colors.amber),
+                  ),
+                  items: fleet.robots.map((r) {
+                    final dock = r.dockWaypoint?.trim();
+                    final label = (dock != null && dock.isNotEmpty)
+                        ? '${r.name} (Dock: $dock)'
+                        : '${r.name} (No dock assigned)';
+                    return DropdownMenuItem(value: r.name, child: Text(label));
+                  }).toList(),
+                  onChanged: (val) => setState(() => _selectedRobotName = val),
                 ),
                 const SizedBox(height: 12),
               ],
