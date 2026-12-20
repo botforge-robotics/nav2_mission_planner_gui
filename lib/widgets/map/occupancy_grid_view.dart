@@ -2892,35 +2892,10 @@ class _OccupancyGridPainter extends CustomPainter {
       }
     }
 
-    final dock = dockPose;
-    if (dock != null) {
-      // Resolve standoff pose: either explicit override, or from "Dock Standoff" location, or 0.70m forward along dock heading
-      ({double x, double y, double theta})? effectiveStandoff = standoffPose;
-      if (effectiveStandoff == null) {
-        for (final loc in locations) {
-          final name = loc['name'] as String?;
-          if (name == 'Dock Standoff') {
-            final x = (loc['x'] as num?)?.toDouble();
-            final y = (loc['y'] as num?)?.toDouble();
-            final theta = (loc['theta'] as num?)?.toDouble() ?? 0.0;
-            if (x != null && y != null) {
-              effectiveStandoff = (x: x, y: y, theta: theta);
-              break;
-            }
-          }
-        }
-      }
-      if (effectiveStandoff == null) {
-        final dockYaw = _yawOf(dock.pose.orientation);
-        effectiveStandoff = (
-          x: dock.pose.position.x + 0.70 * cos(dockYaw),
-          y: dock.pose.position.y + 0.70 * sin(dockYaw),
-          theta: dockYaw,
-        );
-      }
-
-      final dockPt = (x: dock.pose.position.x, y: dock.pose.position.y);
-      final standoffPt = (x: effectiveStandoff.x, y: effectiveStandoff.y);
+    void drawDockAndZone(
+      ({double x, double y}) dockPt,
+      ({double x, double y}) standoffPt,
+    ) {
       final dockPixel = _worldToPixel(grid, dockPt.x, dockPt.y);
       final standoffPixel = _worldToPixel(grid, standoffPt.x, standoffPt.y);
       final dx = standoffPt.x - dockPt.x;
@@ -2991,6 +2966,58 @@ class _OccupancyGridPainter extends CustomPainter {
       // Standoff Marker (🎯) with orientation pointing towards dock
       _drawStandoffPointMarker(canvas, standoffPixel, standoffHeading,
           isSelected: false, sizeScale: markerScale, showLabel: false);
+    }
+
+    // In Fleet Mode (or whenever locations list defines charger docks), render a
+    // Dock Zone + Dock + Standoff for every charger on the active floor.
+    final chargerLocs = locations.where((loc) {
+      final t = (loc['type'] as String? ?? '').toLowerCase();
+      return loc['isCharger'] == true || t == 'charger';
+    }).toList();
+
+    if (chargerLocs.isNotEmpty) {
+      for (final loc in chargerLocs) {
+        final lx = (loc['x'] as num?)?.toDouble();
+        final ly = (loc['y'] as num?)?.toDouble();
+        if (lx == null || ly == null) continue;
+        final sx = (loc['standoffX'] as num?)?.toDouble();
+        final sy = (loc['standoffY'] as num?)?.toDouble();
+        final yaw = (loc['theta'] as num?)?.toDouble() ?? 0.0;
+        final standoffPt = (sx != null && sy != null)
+            ? (x: sx, y: sy)
+            : (x: lx + 0.70 * cos(yaw), y: ly + 0.70 * sin(yaw));
+        drawDockAndZone((x: lx, y: ly), standoffPt);
+      }
+    } else if (dockPose != null) {
+      final dock = dockPose!;
+      // Resolve standoff pose: either explicit override, or from "Dock Standoff" location, or 0.70m forward along dock heading
+      ({double x, double y, double theta})? effectiveStandoff = standoffPose;
+      if (effectiveStandoff == null) {
+        for (final loc in locations) {
+          final name = loc['name'] as String?;
+          if (name == 'Dock Standoff') {
+            final x = (loc['x'] as num?)?.toDouble();
+            final y = (loc['y'] as num?)?.toDouble();
+            final theta = (loc['theta'] as num?)?.toDouble() ?? 0.0;
+            if (x != null && y != null) {
+              effectiveStandoff = (x: x, y: y, theta: theta);
+              break;
+            }
+          }
+        }
+      }
+      if (effectiveStandoff == null) {
+        final dockYaw = _yawOf(dock.pose.orientation);
+        effectiveStandoff = (
+          x: dock.pose.position.x + 0.70 * cos(dockYaw),
+          y: dock.pose.position.y + 0.70 * sin(dockYaw),
+          theta: dockYaw,
+        );
+      }
+      drawDockAndZone(
+        (x: dock.pose.position.x, y: dock.pose.position.y),
+        (x: effectiveStandoff.x, y: effectiveStandoff.y),
+      );
     }
 
     final p = pose;

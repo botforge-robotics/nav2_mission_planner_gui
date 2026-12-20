@@ -74,6 +74,8 @@ class LocationsController extends ValueNotifier<List<Map<String, dynamic>>?> {
           'x': (w['x'] as num?)?.toDouble() ?? 0.0,
           'y': (w['y'] as num?)?.toDouble() ?? 0.0,
           'theta': (w['standoff_angle'] as num?)?.toDouble() ?? 0.0,
+          'standoffX': (w['standoff_x'] as num?)?.toDouble(),
+          'standoffY': (w['standoff_y'] as num?)?.toDouble(),
           'levelName': wLevel ?? targetLevel,
           'isCharger': isCharger,
           'isParking': isParking,

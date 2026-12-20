@@ -58,6 +58,15 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
   bool _isSaving = false;
   bool _isLoading = true;
 
+  // Traffic Editor layer visibility toggles
+  bool _showOccupancyMap = true;
+  bool _showVertexLabels = true;
+  bool _showLaneSpeeds = true;
+  bool _showWallsAndDoors = true;
+  bool _showLiftsAndFiducials = true;
+  bool _showMeasurements = true;
+  bool _showStandoffs = true;
+
   nav_msgs.OccupancyGrid? _activeGrid;
 
   static nav_msgs.OccupancyGrid _createDefaultGrid() {
@@ -922,6 +931,11 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
             },
           ),
           IconButton(
+            tooltip: 'Traffic Editor Layers',
+            icon: const Icon(Icons.layers_outlined),
+            onPressed: _openTrafficLayersSheet,
+          ),
+          IconButton(
             tooltip: 'Export building.yaml',
             icon: const Icon(Icons.code_rounded),
             onPressed: _showYamlDialog,
@@ -957,7 +971,7 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
                           color: AppColors.background,
                           child: Stack(
                             children: [
-                              if (ros2 != null || _activeGrid != null)
+                              if (_showOccupancyMap && (ros2 != null || _activeGrid != null))
                                 Positioned.fill(
                                   child: OccupancyGridView(
                                     ros2: ros2,
@@ -1000,6 +1014,12 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
                                         edgeStartVertexId: _edgeStartVertexId,
                                         mouseHoverWorld: _mouseHoverWorld,
                                         transform: _transformController.value,
+                                        showVertexLabels: _showVertexLabels,
+                                        showLaneSpeeds: _showLaneSpeeds,
+                                        showWallsAndDoors: _showWallsAndDoors,
+                                        showLiftsAndFiducials: _showLiftsAndFiducials,
+                                        showMeasurements: _showMeasurements,
+                                        showStandoffs: _showStandoffs,
                                       ),
                                     ),
                                   ),
@@ -1027,6 +1047,89 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
                 ),
               ],
             ),
+    );
+  }
+
+  Future<void> _openTrafficLayersSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Traffic Editor Layers', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Occupancy Map Background'),
+                value: _showOccupancyMap,
+                onChanged: (v) {
+                  setState(() => _showOccupancyMap = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Waypoint & Dock Labels'),
+                value: _showVertexLabels,
+                onChanged: (v) {
+                  setState(() => _showVertexLabels = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Lane Speeds & Widths'),
+                value: _showLaneSpeeds,
+                onChanged: (v) {
+                  setState(() => _showLaneSpeeds = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Walls & Doors'),
+                value: _showWallsAndDoors,
+                onChanged: (v) {
+                  setState(() => _showWallsAndDoors = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Lifts & Fiducials'),
+                value: _showLiftsAndFiducials,
+                onChanged: (v) {
+                  setState(() => _showLiftsAndFiducials = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Measurements / Scale'),
+                value: _showMeasurements,
+                onChanged: (v) {
+                  setState(() => _showMeasurements = v);
+                  setSheet(() {});
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                title: const Text('Dock Standoff Poses'),
+                value: _showStandoffs,
+                onChanged: (v) {
+                  setState(() => _showStandoffs = v);
+                  setSheet(() {});
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -2219,6 +2322,12 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
   final String? edgeStartVertexId;
   final Offset? mouseHoverWorld;
   final Matrix4 transform;
+  final bool showVertexLabels;
+  final bool showLaneSpeeds;
+  final bool showWallsAndDoors;
+  final bool showLiftsAndFiducials;
+  final bool showMeasurements;
+  final bool showStandoffs;
 
   _RmfTrafficCanvasPainter({
     required this.graph,
@@ -2231,6 +2340,12 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
     this.edgeStartVertexId,
     this.mouseHoverWorld,
     required this.transform,
+    this.showVertexLabels = true,
+    this.showLaneSpeeds = true,
+    this.showWallsAndDoors = true,
+    this.showLiftsAndFiducials = true,
+    this.showMeasurements = true,
+    this.showStandoffs = true,
   });
 
   Offset _worldToScreen(double wx, double wy) {
@@ -2282,6 +2397,7 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
     }
 
     // 1. Draw Walls (Clean Open-RMF Site Charcoal / Slate with white inner core)
+    if (showWallsAndDoors) {
     final wallOutlinePaint = Paint()
       ..color = const Color(0xFF0F172A)
       ..strokeWidth = 7.0
@@ -2335,6 +2451,7 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
         canvas.drawLine(p1, p2, doorUnderlay);
         canvas.drawLine(p1, p2, doorCore);
       }
+    }
     }
 
     // Helper to draw an arrowhead along a segment (RMF Site chevron / arrowhead)
@@ -2415,6 +2532,19 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
             // Single forward arrow start -> end
             drawArrowHead(p1, mid, lColor, arrowSize: 11.0);
           }
+        }
+        if (showLaneSpeeds && (lane.speedLimit > 0 || lane.width != 0.4)) {
+          final spdText = lane.speedLimit > 0
+              ? '${lane.speedLimit.toStringAsFixed(1)} m/s'
+              : '${lane.width.toStringAsFixed(1)}m';
+          final sp = TextPainter(
+            textDirection: TextDirection.ltr,
+            text: TextSpan(
+              text: spdText,
+              style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Color(0xFFA7F3D0), backgroundColor: Colors.black87),
+            ),
+          )..layout();
+          sp.paint(canvas, mid + const Offset(4, 4));
         }
       }
     }
@@ -2539,6 +2669,7 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
       canvas.drawCircle(p, 2.0, Paint()..color = Colors.white);
 
       // Render Clean Badge & Name Pill
+      if (showVertexLabels) {
       final displayName = v.name.isNotEmpty ? v.name : v.id;
       final textSpan = TextSpan(
         children: [
@@ -2571,9 +2702,10 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
       canvas.drawRRect(bgRect, Paint()..color = const Color(0xFF0F172A).withValues(alpha: 0.85));
       canvas.drawRRect(bgRect, Paint()..color = vColor.withValues(alpha: 0.4)..style = PaintingStyle.stroke..strokeWidth = 1.0);
       textPainter.paint(canvas, p + const Offset(12, -11));
+      }
 
       // Draw custom standoff point and approach line if charger
-      if (v.isCharger && (v.standoffX != null || v.standoffDistance != null)) {
+      if (showStandoffs && v.isCharger && (v.standoffX != null || v.standoffDistance != null)) {
         final sX = v.standoffX ?? (v.x + (v.standoffDistance ?? 0.7) * cos(v.standoffAngle ?? 0.0));
         final sY = v.standoffY ?? (v.y + (v.standoffDistance ?? 0.7) * sin(v.standoffAngle ?? 0.0));
         final sp = _worldToScreen(sX, sY);
@@ -2620,6 +2752,7 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
     }
 
     // 6. Draw Measurements (Scale Calibration)
+    if (showMeasurements) {
     final measPaint = Paint()
       ..color = const Color(0xFFF59E0B)
       ..strokeWidth = 2.0
@@ -2643,8 +2776,10 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
       )..layout();
       tp.paint(canvas, mid + const Offset(4, -12));
     }
+    }
 
     // 7. Draw Fiducials (Multi-Floor Alignment Points)
+    if (showLiftsAndFiducials) {
     for (final f in graph.fiducials) {
       final pf = _worldToScreen(f.x, f.y);
       canvas.drawCircle(pf, 8, Paint()..color = const Color(0xFFEC4899)..style = PaintingStyle.stroke..strokeWidth = 2.0);
@@ -2677,6 +2812,7 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
         ),
       )..layout();
       lp.paint(canvas, pl + Offset(-lp.width / 2, -lp.height / 2));
+    }
     }
   }
 
