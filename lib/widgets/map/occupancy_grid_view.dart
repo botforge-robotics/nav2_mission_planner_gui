@@ -222,6 +222,7 @@ class OccupancyGridView extends StatefulWidget {
     this.onFinishLane,
     this.fleetRobots,
     this.fleetRobotTrails = const {},
+    this.activeFleetRobotNames = const {},
     this.selectedFleetRobotId,
     this.onFleetRobotTap,
     this.roadNetwork,
@@ -415,6 +416,7 @@ class OccupancyGridView extends StatefulWidget {
   final VoidCallback? onFinishLane;
   final List<FleetRobotInfo>? fleetRobots;
   final Map<String, List<Offset>> fleetRobotTrails;
+  final Set<String> activeFleetRobotNames;
   final String? selectedFleetRobotId;
   final ValueChanged<FleetRobotInfo>? onFleetRobotTap;
 
@@ -505,6 +507,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   void _updateFleetRobotTrails(
     List<FleetRobotInfo>? robots,
     String? levelId,
+    Set<String> activeTaskRobotNames,
   ) {
     if (_lastTrailLevelId != levelId) {
       _fleetRobotTrails.clear();
@@ -512,6 +515,11 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     }
     if (robots == null || robots.isEmpty) return;
     for (final r in robots) {
+      if (!activeTaskRobotNames.contains(r.name) &&
+          !activeTaskRobotNames.contains(r.id)) {
+        _fleetRobotTrails.remove(r.id);
+        continue;
+      }
       if (r.x == null || r.y == null) continue;
       final pt = Offset(r.x!, r.y!);
       final trail = _fleetRobotTrails.putIfAbsent(r.id, () => <Offset>[]);
@@ -2151,8 +2159,23 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       if (r.levelName != null) return r.levelName == curLvlName;
       return true;
     }).toList();
+    final activeTaskRobotNames = <String>{};
+    for (final m in fleet?.activeMissions ?? const <Map<String, dynamic>>[]) {
+      final s = (m['status'] ?? m['state'] ?? '').toString().toLowerCase();
+      if (s == 'underway' ||
+          s == 'active' ||
+          s == 'running' ||
+          s == 'executing') {
+        final rName = (m['robot'] ?? m['robotId'])?.toString();
+        if (rName != null && rName.isNotEmpty) activeTaskRobotNames.add(rName);
+      }
+    }
     final effectiveSelectedRobotId = widget.selectedFleetRobotId ?? fleet?.selectedRobotId;
-    _updateFleetRobotTrails(effectiveFleetRobots, curLvlId ?? curLvlName);
+    _updateFleetRobotTrails(
+      effectiveFleetRobots,
+      curLvlId ?? curLvlName,
+      activeTaskRobotNames,
+    );
     final trailsSnapshot = {
       for (final e in _fleetRobotTrails.entries) e.key: List<Offset>.unmodifiable(e.value),
     };
@@ -2178,6 +2201,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             pose: widget.showRobot ? (_effectivePose ?? widget.initialPose) : null,
             fleetRobots: effectiveFleetRobots,
             fleetRobotTrails: trailsSnapshot,
+            activeFleetRobotNames: activeTaskRobotNames,
             selectedFleetRobotId: effectiveSelectedRobotId,
             dockPose:
                 (widget.showDock && showOverlays && !widget.dockEditorMode) ? _resolvedDockPose : null,
@@ -2752,6 +2776,7 @@ class _OccupancyGridPainter extends CustomPainter {
     required this.pose,
     this.fleetRobots,
     this.fleetRobotTrails = const {},
+    this.activeFleetRobotNames = const {},
     this.selectedFleetRobotId,
     required this.dockPose,
     this.standoffPose,
@@ -2813,6 +2838,7 @@ class _OccupancyGridPainter extends CustomPainter {
   final geometry_msgs.PoseWithCovarianceStamped? pose;
   final List<FleetRobotInfo>? fleetRobots;
   final Map<String, List<Offset>> fleetRobotTrails;
+  final Set<String> activeFleetRobotNames;
   final String? selectedFleetRobotId;
   final geometry_msgs.PoseStamped? dockPose;
   final ({double x, double y, double theta})? standoffPose;
@@ -3572,15 +3598,13 @@ class _OccupancyGridPainter extends CustomPainter {
     if (fleetRobots != null && fleetRobots!.isNotEmpty) {
       for (final r in fleetRobots!) {
         if (r.x == null || r.y == null) continue;
-        final trail = fleetRobotTrails[r.id];
-        final movedRecently = trail != null &&
-            trail.length >= 2 &&
-            (trail.last - trail.first).distance > 0.08;
-        if (!r.isCharging || movedRecently) {
+        final isTaskActive = activeFleetRobotNames.contains(r.name) ||
+            activeFleetRobotNames.contains(r.id);
+        if (isTaskActive) {
           activeRobotPoints.add(Offset(r.x!, r.y!));
         }
       }
-    } else if (pose != null) {
+    } else if (pose != null && path != null && path!.poses.isNotEmpty) {
       activeRobotPoints.add(
         Offset(pose!.pose.pose.position.x, pose!.pose.pose.position.y),
       );
@@ -4749,6 +4773,8 @@ class _OccupancyGridPainter extends CustomPainter {
       oldDelegate.canvasRotationRad != canvasRotationRad ||
       oldDelegate.pose != pose ||
       oldDelegate.selectedFleetRobotId != selectedFleetRobotId ||
+      oldDelegate.activeFleetRobotNames.length != activeFleetRobotNames.length ||
+      !oldDelegate.activeFleetRobotNames.containsAll(activeFleetRobotNames) ||
       _fleetRobotsChanged(oldDelegate.fleetRobots, fleetRobots) ||
       oldDelegate.dockPose != dockPose ||
       oldDelegate.standoffPose != standoffPose ||
