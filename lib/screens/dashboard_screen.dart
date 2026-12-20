@@ -857,11 +857,22 @@ class _DashboardDevicesControlCardState
   List<Map<String, dynamic>> _devices = [];
   bool _loaded = false;
   final Map<String, String> _selectedFloors = {};
+  final Map<String, Map<String, dynamic>> _deviceStatuses = {};
+  Timer? _statusTimer;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadDevices());
+    _statusTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (mounted) _refreshStatuses();
+    });
+  }
+
+  @override
+  void dispose() {
+    _statusTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadDevices() async {
@@ -875,7 +886,24 @@ class _DashboardDevicesControlCardState
           _loaded = true;
         });
       }
+      await _refreshStatuses();
     } catch (_) {}
+  }
+
+  Future<void> _refreshStatuses() async {
+    final fleet = context.read<FleetProvider>();
+    final api = fleet.api;
+    if (!fleet.isFleetMode || api == null || !fleet.isAuthenticated) return;
+    for (final d in _devices) {
+      final id = d['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      try {
+        final st = await api.getDeviceStatus(id);
+        if (mounted) {
+          setState(() => _deviceStatuses[id] = st);
+        }
+      } catch (_) {}
+    }
   }
 
   @override
@@ -965,6 +993,53 @@ class _DashboardDevicesControlCardState
                           ),
                         ],
                       ),
+                      if (isLift && _deviceStatuses[id] != null) ...[
+                        const SizedBox(height: 6),
+                        Builder(
+                          builder: (_) {
+                            final st = _deviceStatuses[id]!;
+                            final detail = st['detail'] is Map
+                                ? Map<String, dynamic>.from(st['detail'] as Map)
+                                : const <String, dynamic>{};
+                            final curFloor = detail['currentFloor']?.toString() ?? '-';
+                            final destFloor = detail['destinationFloor']?.toString();
+                            final doorSt = detail['doorState']?.toString() ?? st['state']?.toString() ?? 'unknown';
+                            final motionSt = detail['motionState']?.toString() ?? 'stopped';
+                            final caller = detail['sessionId']?.toString() ?? '';
+                            final isCalling = destFloor != null &&
+                                destFloor.isNotEmpty &&
+                                (destFloor != curFloor || motionSt != 'stopped');
+                            return Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                Chip(
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  label: Text('Floor: $curFloor', style: const TextStyle(fontSize: 11)),
+                                ),
+                                Chip(
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  backgroundColor: isCalling ? Colors.amber.withValues(alpha: 0.2) : null,
+                                  label: Text(
+                                    isCalling
+                                        ? 'Calling -> $destFloor ($motionSt)'
+                                        : 'Door: $doorSt',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                ),
+                                if (caller.isNotEmpty)
+                                  Chip(
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    label: Text('Caller: $caller', style: const TextStyle(fontSize: 11)),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 6,

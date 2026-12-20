@@ -612,6 +612,11 @@ class FleetApiService {
     return res as Map<String, dynamic>? ?? {};
   }
 
+  Future<Map<String, dynamic>> getDeviceStatus(String deviceId) async {
+    final res = await _get('/api/v1/devices/$deviceId/status');
+    return res as Map<String, dynamic>? ?? {};
+  }
+
   Future<void> deleteDevice(String deviceId) async {
     await _delete('/api/v1/devices/$deviceId');
   }
