@@ -1086,7 +1086,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     );
   }
 
-  Widget _buildFleetMappingFallback() {
+  Widget _buildFleetMappingFallback(AppColorsTheme colors) {
     final fleet = context.watch<FleetProvider>();
     if (!fleet.isFleetMode) {
       return const Center(child: Text('Not connected.'));
@@ -1105,17 +1105,10 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     final py = (poseMap?['y'] as num?)?.toDouble() ?? robot?.y ?? 0.0;
     final pyaw = (poseMap?['yaw'] as num?)?.toDouble() ?? robot?.yaw ?? 0.0;
 
-    final badgeColor = state == 'active'
-        ? Colors.greenAccent
-        : (state == 'error' ? Colors.redAccent : Colors.amberAccent);
-
     return Container(
-      color: const Color(0xFF0E141E),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_fleetPreviewPng != null)
-            InteractiveViewer(
+      color: colors.surfaceSunken,
+      child: _fleetPreviewPng != null
+          ? InteractiveViewer(
               minScale: 0.5,
               maxScale: 10.0,
               child: Center(
@@ -1149,75 +1142,51 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
                 ),
               ),
             )
-          else
-            Center(
+          : Center(
               child: Container(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(AppSpacing.lg),
                 constraints: const BoxConstraints(maxWidth: 420),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.cyanAccent.withValues(alpha: 0.3)),
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+                  border: Border.all(color: colors.border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (state != 'error')
-                      const SizedBox(
-                        width: 36,
-                        height: 36,
-                        child: CircularProgressIndicator(strokeWidth: 3, color: Colors.cyanAccent),
-                      )
+                      CircularProgressIndicator(strokeWidth: 3, color: colors.accent)
                     else
-                      const Icon(Icons.error_outline_rounded, size: 44, color: Colors.redAccent),
-                    const SizedBox(height: 14),
+                      const Icon(Icons.error_outline_rounded, size: 44, color: AppColors.danger),
+                    const SizedBox(height: AppSpacing.md),
                     Text(
                       state == 'error'
                           ? 'Mapping Error on $robotName'
                           : 'Waiting for SLAM OccupancyGrid from $robotName…',
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: colors.textPrimary,
                         fontSize: 16,
-                        fontWeight: FontWeight.bold,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: AppSpacing.xs),
                     Text(
-                      err ??
-                          'Floor: $levelName  •  SLAM state: $state\nEnsure sim-zenoh-bridge and Gazebo are running.',
+                      err ?? 'Floor: $levelName  •  SLAM state: $state',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
+                      style: TextStyle(color: colors.textSecondary, fontSize: 12),
                     ),
                   ],
                 ),
               ),
             ),
-          Positioned(
-            top: 68,
-            left: 16,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: badgeColor.withValues(alpha: 0.6)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.circle, size: 8, color: badgeColor),
-                  const SizedBox(width: 6),
-                  Text(
-                    '$robotName • $levelName • ${state.toUpperCase()} • (${px.toStringAsFixed(2)}, ${py.toStringAsFixed(2)}, ${(pyaw * 180 / pi).toStringAsFixed(0)}°)',
-                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1227,9 +1196,10 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
     RobotTelemetryProvider telemetry,
     AppColorsTheme colors,
   ) {
-    final rx = telemetry.poseX;
-    final ry = telemetry.poseY;
-    final rTheta = telemetry.poseTheta ?? 0.0;
+    final fleetPose = _fleetMappingStatus?['pose'] as Map<String, dynamic>?;
+    final rx = telemetry.poseX ?? (fleetPose?['x'] as num?)?.toDouble();
+    final ry = telemetry.poseY ?? (fleetPose?['y'] as num?)?.toDouble();
+    final rTheta = telemetry.poseTheta ?? (fleetPose?['yaw'] as num?)?.toDouble() ?? 0.0;
     final speed = telemetry.linearSpeedMps;
 
     return Focus(
@@ -1243,7 +1213,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
             child: Container(
               color: colors.surfaceSunken,
               child: ros2 == null
-                  ? _buildFleetMappingFallback()
+                  ? _buildFleetMappingFallback(colors)
                   : ValueListenableBuilder<Set<MapLayer>>(
                       valueListenable: MapLayersController.instance,
                       builder: (context, visibleLayers, _) => OccupancyGridView(
@@ -1574,7 +1544,7 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
               child: Container(
                 color: colors.surfaceSunken,
                 child: ros2 == null
-                    ? _buildFleetMappingFallback()
+                    ? _buildFleetMappingFallback(colors)
                     : Stack(
                         children: [
                           Positioned.fill(
@@ -2107,7 +2077,7 @@ class _FleetMappingOverlayPainter extends CustomPainter {
       old.poseX != poseX ||
       old.poseY != poseY ||
       old.poseYaw != poseYaw ||
-      old.scanXy.length != scanXy.length ||
+      old.scanXy != scanXy ||
       old.meta != meta;
 }
 
