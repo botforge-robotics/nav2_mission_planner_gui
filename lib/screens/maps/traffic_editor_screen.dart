@@ -166,7 +166,10 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
             .toList();
 
         final levelMeasurements = allMeasurements
-            .where((m) => vertexIds.contains(m['start_idx']) && vertexIds.contains(m['end_idx']))
+            .where((m) =>
+                (m['levelName'] ?? m['level_name']) == levelName ||
+                (vertexIds.contains(m['start_idx']) &&
+                    vertexIds.contains(m['end_idx'])))
             .map((m) => EditorMeasurement.fromJson(m))
             .toList();
 
@@ -370,9 +373,22 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           return m;
         }).toList();
 
+        final otherMeasurements = List<Map<String, dynamic>>.from(existingGraph['measurements'] as List? ?? [])
+            .where((m) => (m['levelName'] ?? m['level_name']) != levelName)
+            .toList();
+        final levelMeasurementsJson = _graph.measurements.map((m) {
+          final j = m.toJson();
+          j['levelName'] = levelName;
+          return j;
+        }).toList();
         final otherFiducials = List<Map<String, dynamic>>.from(existingGraph['fiducials'] as List? ?? [])
             .where((f) => (f['levelName'] ?? f['level_name']) != levelName)
             .toList();
+        final levelFiducialsJson = _graph.fiducials.map((f) {
+          final j = f.toJson();
+          j['levelName'] = levelName;
+          return j;
+        }).toList();
         final existingLifts = List<Map<String, dynamic>>.from(existingGraph['lifts'] as List? ?? []);
         final liftNames = _graph.lifts.map((l) => l.name).toSet();
         final preservedLifts = existingLifts.where((l) => !liftNames.contains(l['name'])).toList();
@@ -382,8 +398,8 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           'lanes': [...otherLanes, ...levelLanesJson],
           'walls': _graph.walls.map((w) => w.toJson()).toList(),
           'doors': _graph.doors.map((d) => d.toJson()).toList(),
-          'measurements': _graph.measurements.map((m) => m.toJson()).toList(),
-          'fiducials': [...otherFiducials, ..._graph.fiducials.map((f) => f.toJson())],
+          'measurements': [...otherMeasurements, ...levelMeasurementsJson],
+          'fiducials': [...otherFiducials, ...levelFiducialsJson],
           'lifts': [...preservedLifts, ..._graph.lifts.map((l) => l.toJson())],
         };
 
@@ -1361,13 +1377,85 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
               onChanged: () => setState(() {}),
               onDelete: _deleteSelectedElement,
             )
-          else
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.symmetric(vertical: 40),
-                child: Text('Click any vertex, door, wall, or lane on the map to inspect parameters.', textAlign: TextAlign.center, style: TextStyle(color: AppColors.textTertiary, fontSize: 12)),
+          else ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                'Click any vertex, door, wall, or lane on the map to inspect parameters.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppColors.textTertiary, fontSize: 12),
               ),
             ),
+            const Divider(height: 16),
+            Text(
+              'Scale Measurements (${_graph.measurements.length})',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            if (_graph.measurements.isEmpty)
+              const Text(
+                'No scale measurements added on this floor.',
+                style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+              )
+            else
+              ..._graph.measurements.map((m) {
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.straighten_rounded, size: 16, color: Colors.amber),
+                  title: Text(
+                    '${m.distanceMeters.toStringAsFixed(2)} m',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '${m.startVertexId} → ${m.endVertexId}',
+                    style: const TextStyle(fontSize: 10),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 16, color: AppColors.danger),
+                    tooltip: 'Remove measurement',
+                    onPressed: () => setState(() {
+                      _graph.measurements.removeWhere((x) => x.id == m.id);
+                    }),
+                  ),
+                );
+              }),
+            const Divider(height: 16),
+            Text(
+              'Fiducial Points (${_graph.fiducials.length})',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            ),
+            const SizedBox(height: 6),
+            if (_graph.fiducials.isEmpty)
+              const Text(
+                'No fiducial points added on this floor.',
+                style: TextStyle(fontSize: 11, color: AppColors.textTertiary),
+              )
+            else
+              ..._graph.fiducials.map((f) {
+                return ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.qr_code_2_rounded, size: 16, color: Color(0xFFEC4899)),
+                  title: Text(
+                    f.name,
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '(${f.x.toStringAsFixed(2)}, ${f.y.toStringAsFixed(2)}) m',
+                    style: const TextStyle(fontSize: 10),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 16, color: AppColors.danger),
+                    tooltip: 'Remove fiducial',
+                    onPressed: () => setState(() {
+                      _graph.fiducials.removeWhere((x) => x.id == f.id);
+                    }),
+                  ),
+                );
+              }),
+          ],
         ],
       ),
     );
