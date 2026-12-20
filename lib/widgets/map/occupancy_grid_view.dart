@@ -221,6 +221,7 @@ class OccupancyGridView extends StatefulWidget {
     this.onMapSecondaryClickWorld,
     this.onFinishLane,
     this.fleetRobots,
+    this.fleetRobotTrails = const {},
     this.selectedFleetRobotId,
     this.onFleetRobotTap,
     this.roadNetwork,
@@ -413,6 +414,7 @@ class OccupancyGridView extends StatefulWidget {
   final ValueChanged<Offset>? onMapSecondaryClickWorld;
   final VoidCallback? onFinishLane;
   final List<FleetRobotInfo>? fleetRobots;
+  final Map<String, List<Offset>> fleetRobotTrails;
   final String? selectedFleetRobotId;
   final ValueChanged<FleetRobotInfo>? onFleetRobotTap;
 
@@ -497,6 +499,35 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
   ui.Image? _image;
   geometry_msgs.PoseWithCovarianceStamped? _pose;
   geometry_msgs.PoseStamped? _dockPose;
+  final Map<String, List<Offset>> _fleetRobotTrails = {};
+  String? _lastTrailLevelId;
+
+  void _updateFleetRobotTrails(
+    List<FleetRobotInfo>? robots,
+    String? levelId,
+  ) {
+    if (_lastTrailLevelId != levelId) {
+      _fleetRobotTrails.clear();
+      _lastTrailLevelId = levelId;
+    }
+    if (robots == null || robots.isEmpty) return;
+    for (final r in robots) {
+      if (r.x == null || r.y == null) continue;
+      final pt = Offset(r.x!, r.y!);
+      final trail = _fleetRobotTrails.putIfAbsent(r.id, () => <Offset>[]);
+      if (trail.isEmpty) {
+        trail.add(pt);
+      } else {
+        final d = (pt - trail.last).distance;
+        if (d >= 0.08) {
+          trail.add(pt);
+          if (trail.length > 60) {
+            trail.removeAt(0);
+          }
+        }
+      }
+    }
+  }
 
   /// Effective pose: uses /amcl_pose when available in navigation mode,
   /// otherwise uses /odom transformed by map->odom from SLAM / EKF,
@@ -2121,6 +2152,10 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       return true;
     }).toList();
     final effectiveSelectedRobotId = widget.selectedFleetRobotId ?? fleet?.selectedRobotId;
+    _updateFleetRobotTrails(effectiveFleetRobots, curLvlId ?? curLvlName);
+    final trailsSnapshot = {
+      for (final e in _fleetRobotTrails.entries) e.key: List<Offset>.unmodifiable(e.value),
+    };
     final colors = AppColors.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -2142,6 +2177,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             isDark: isDark,
             pose: widget.showRobot ? (_effectivePose ?? widget.initialPose) : null,
             fleetRobots: effectiveFleetRobots,
+            fleetRobotTrails: trailsSnapshot,
             selectedFleetRobotId: effectiveSelectedRobotId,
             dockPose:
                 (widget.showDock && showOverlays && !widget.dockEditorMode) ? _resolvedDockPose : null,
@@ -2715,6 +2751,7 @@ class _OccupancyGridPainter extends CustomPainter {
     required this.grid,
     required this.pose,
     this.fleetRobots,
+    this.fleetRobotTrails = const {},
     this.selectedFleetRobotId,
     required this.dockPose,
     this.standoffPose,
@@ -2775,6 +2812,7 @@ class _OccupancyGridPainter extends CustomPainter {
   }
   final geometry_msgs.PoseWithCovarianceStamped? pose;
   final List<FleetRobotInfo>? fleetRobots;
+  final Map<String, List<Offset>> fleetRobotTrails;
   final String? selectedFleetRobotId;
   final geometry_msgs.PoseStamped? dockPose;
   final ({double x, double y, double theta})? standoffPose;
@@ -2829,6 +2867,7 @@ class _OccupancyGridPainter extends CustomPainter {
     if (zones.isNotEmpty) _drawZones(canvas);
     if (drawingLaneMode) _drawLaneDraft(canvas);
     if (showRoadNetwork && roadNetwork != null) _drawRoadNetwork(canvas);
+    _drawFleetRobotTrails(canvas);
 
 
     for (final loc in locations) {
@@ -3461,10 +3500,110 @@ class _OccupancyGridPainter extends CustomPainter {
     }
   }
 
+  static double _pointToSegmentDist(
+    Offset p,
+    Offset a,
+    Offset b,
+  ) {
+    final ab = b - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 < 1e-6) return (p - a).distance;
+    final t = (((p.dx - a.dx) * ab.dx + (p.dy - a.dy) * ab.dy) / len2)
+        .clamp(0.0, 1.0);
+    final proj = Offset(a.dx + t * ab.dx, a.dy + t * ab.dy);
+    return (p - proj).distance;
+  }
+
+  void _drawFleetRobotTrails(Canvas canvas) {
+    if (fleetRobotTrails.isEmpty) return;
+    for (final entry in fleetRobotTrails.entries) {
+      final pts = entry.value;
+      if (pts.length < 2) continue;
+      final isSelected = entry.key == selectedFleetRobotId;
+      final path = Path();
+      final firstPx = _worldToPixel(grid, pts.first.dx, pts.first.dy);
+      path.moveTo(firstPx.dx, firstPx.dy);
+      for (int i = 1; i < pts.length; i++) {
+        final px = _worldToPixel(grid, pts[i].dx, pts[i].dy);
+        path.lineTo(px.dx, px.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = (isSelected
+                  ? const Color(0xFF2563EB)
+                  : const Color(0xFF06B6D4))
+              .withValues(alpha: 0.25)
+          ..strokeWidth = 6.0 * markerScale
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke,
+      );
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = (isSelected
+                  ? const Color(0xFF38BDF8)
+                  : const Color(0xFF22D3EE))
+              .withValues(alpha: 0.85)
+          ..strokeWidth = 2.4 * markerScale
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke,
+      );
+    }
+  }
+
   void _drawRoadNetwork(Canvas canvas) {
     final rn = roadNetwork;
     if (rn == null || rn.nodes.isEmpty) return;
     final nMap = rn.nodeMap;
+
+    // Identify active road-network segments & crossing nodes currently
+    // traversed by moving / off-dock robots.
+    final activeEdgeIds = <int>{};
+    final activeNodeIds = <int>{};
+    final activeRobotPoints = <Offset>[];
+    if (fleetRobots != null && fleetRobots!.isNotEmpty) {
+      for (final r in fleetRobots!) {
+        if (r.x == null || r.y == null) continue;
+        final trail = fleetRobotTrails[r.id];
+        final movedRecently = trail != null &&
+            trail.length >= 2 &&
+            (trail.last - trail.first).distance > 0.08;
+        if (!r.isCharging || movedRecently) {
+          activeRobotPoints.add(Offset(r.x!, r.y!));
+        }
+      }
+    } else if (pose != null) {
+      activeRobotPoints.add(
+        Offset(pose!.pose.pose.position.x, pose!.pose.pose.position.y),
+      );
+    }
+
+    for (final rp in activeRobotPoints) {
+      RoadEdge? bestEdge;
+      double bestDist = 0.75; // meters
+      for (final edge in rn.edges) {
+        final start = nMap[edge.startId];
+        final end = nMap[edge.endId];
+        if (start == null || end == null) continue;
+        final d = _pointToSegmentDist(
+          rp,
+          Offset(start.x, start.y),
+          Offset(end.x, end.y),
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          bestEdge = edge;
+        }
+      }
+      if (bestEdge != null) {
+        activeEdgeIds.add(bestEdge.id);
+        activeNodeIds.add(bestEdge.startId);
+        activeNodeIds.add(bestEdge.endId);
+      }
+    }
 
     // 1. Draw Edges
     for (final edge in rn.edges) {
@@ -3475,12 +3614,30 @@ class _OccupancyGridPainter extends CustomPainter {
       final p1 = _worldToPixel(grid, start.x, start.y);
       final p2 = _worldToPixel(grid, end.x, end.y);
       final isEdgeSelected = edge.id == selectedRoadEdgeId;
+      final isEdgeActive = activeEdgeIds.contains(edge.id);
 
+      if (isEdgeActive) {
+        canvas.drawLine(
+          p1,
+          p2,
+          Paint()
+            ..color = const Color(0xFF38BDF8).withValues(alpha: 0.32)
+            ..strokeWidth = 9.0 * markerScale
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke,
+        );
+      }
+
+      final edgeColor = isEdgeSelected
+          ? const Color(0xFFF59E0B)
+          : (isEdgeActive
+              ? const Color(0xFF0EA5E9)
+              : const Color(0xFF10B981));
       final edgePaint = Paint()
-        ..color = isEdgeSelected
-            ? const Color(0xFFF59E0B)
-            : const Color(0xFF10B981)
-        ..strokeWidth = (isEdgeSelected ? 3.5 : 2.2) * markerScale
+        ..color = edgeColor
+        ..strokeWidth =
+            (isEdgeSelected || isEdgeActive ? 3.8 : 2.2) * markerScale
+        ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
 
       canvas.drawLine(p1, p2, edgePaint);
@@ -3511,20 +3668,29 @@ class _OccupancyGridPainter extends CustomPainter {
     for (final node in rn.nodes) {
       final pos = _worldToPixel(grid, node.x, node.y);
       final isNodeSelected = node.id == selectedRoadNodeId;
-      final radius = (isNodeSelected ? 9.5 : 7.5) * markerScale;
+      final isNodeActive = activeNodeIds.contains(node.id);
+      final radius = (isNodeSelected || isNodeActive ? 9.5 : 7.5) * markerScale;
 
-      // Glow / outer halo if selected
-      if (isNodeSelected) {
+      // Glow / outer halo if selected or active crossing
+      if (isNodeSelected || isNodeActive) {
         canvas.drawCircle(
           pos,
-          radius + 4.0 * markerScale,
-          Paint()..color = const Color(0xFFF59E0B).withValues(alpha: 0.4),
+          radius + 4.5 * markerScale,
+          Paint()
+            ..color = (isNodeSelected
+                    ? const Color(0xFFF59E0B)
+                    : const Color(0xFF38BDF8))
+                .withValues(alpha: 0.42),
         );
       }
 
       // Outer border circle
       final outerPaint = Paint()
-        ..color = isNodeSelected ? const Color(0xFFF59E0B) : const Color(0xFF10B981)
+        ..color = isNodeSelected
+            ? const Color(0xFFF59E0B)
+            : (isNodeActive
+                ? const Color(0xFF0EA5E9)
+                : const Color(0xFF10B981))
         ..style = PaintingStyle.fill;
       canvas.drawCircle(pos, radius + 1.8 * markerScale, outerPaint);
 
