@@ -2962,7 +2962,12 @@ class _OccupancyGridPainter extends CustomPainter {
       if (!isCharger) {
         _drawPin(canvas, center, pinColor, pinIcon, sizeScale: markerScale);
       }
-      if (showLocationLabels && displayLabel.isNotEmpty) {
+      final roadNodeNames = (showRoadNetwork && roadNetwork != null)
+          ? roadNetwork!.nodes.map((n) => n.name.trim()).toSet()
+          : const <String>{};
+      if (showLocationLabels &&
+          displayLabel.isNotEmpty &&
+          !roadNodeNames.contains(name.trim())) {
         _drawPinLabel(canvas, center, displayLabel, sizeScale: markerScale);
       }
     }
@@ -3764,7 +3769,7 @@ class _OccupancyGridPainter extends CustomPainter {
         text: text,
         style: TextStyle(
           color: Colors.white,
-          fontSize: (8.0 * scale).clamp(6.0, 11.0),
+          fontSize: (6.5 * scale).clamp(5.0, 8.5),
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -3772,8 +3777,8 @@ class _OccupancyGridPainter extends CustomPainter {
     )..layout();
 
     final rrect = RRect.fromRectAndRadius(
-      Rect.fromCenter(center: pos, width: tp.width + 6.0 * scale, height: tp.height + 4.0 * scale),
-      Radius.circular(3.0 * scale),
+      Rect.fromCenter(center: pos, width: tp.width + 4.0 * scale, height: tp.height + 2.5 * scale),
+      Radius.circular(2.5 * scale),
     );
     final bgPaint = Paint()..color = const Color(0xFF1E293B).withValues(alpha: 0.85);
     canvas.drawRRect(rrect, bgPaint);
