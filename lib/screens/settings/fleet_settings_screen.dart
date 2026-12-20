@@ -773,9 +773,54 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                 style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
                 child: const Text('Commission', style: TextStyle(color: Colors.white, fontSize: 12)),
               )
-            : IconButton(
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () => _showRobotDetailsSheet(context, fleet, robot),
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.ev_station_rounded, color: Colors.amber),
+                    tooltip: 'Send ${robot.name} to Dock',
+                    onPressed: () async {
+                      final dockWp = robot.dockWaypoint?.trim();
+                      if (dockWp == null || dockWp.isEmpty) {
+                        DispatchFleetTaskDialog.show(
+                          context,
+                          initialCategory: 'dock',
+                          initialRobotId: robot.id,
+                        );
+                        return;
+                      }
+                      try {
+                        await fleet.dispatchRmfTask(
+                          category: 'patrol',
+                          description: {
+                            'places': [dockWp],
+                            'rounds': 1,
+                          },
+                          fleetName: robot.fleet ??
+                              (fleet.fleets.isNotEmpty
+                                  ? fleet.fleets.first.name
+                                  : 'navpromini'),
+                          robotName: robot.name,
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Sending ${robot.name} to $dockWp')),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Dock dispatch failed: $e')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => _showRobotDetailsSheet(context, fleet, robot),
+                  ),
+                ],
               ),
         onTap: () {
           fleet.selectRobot(robot.id);

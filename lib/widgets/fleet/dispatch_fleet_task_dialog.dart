@@ -53,8 +53,9 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
   final _goalController = TextEditingController();
   final _dockController = TextEditingController();
 
-  // Mission parameters
+  // Mission & building waypoints across all floors (L1, L2, ...)
   List<Map<String, dynamic>> _availableMissions = [];
+  List<Map<String, dynamic>> _allBuildingLocations = [];
   String? _selectedMissionId;
   bool _loadingMissions = false;
 
@@ -103,6 +104,56 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
     }
 
     _loadMissionsList();
+    _loadAllBuildingWaypoints();
+  }
+
+  Future<void> _loadAllBuildingWaypoints() async {
+    final fleet = context.read<FleetProvider>();
+    final api = fleet.api;
+    if (api == null) return;
+    try {
+      final buildings = await api.getBuildings();
+      if (buildings.isEmpty) return;
+      final graph = await api.getBuildingGraph(buildings.first['id'] as String);
+      final raw = graph['waypoints'] as List? ?? const [];
+      final parsed = <Map<String, dynamic>>[];
+      for (final item in raw) {
+        if (item is! Map) continue;
+        final w = Map<String, dynamic>.from(item);
+        final name = (w['name'] ?? '').toString().trim();
+        if (name.isEmpty) continue;
+        final lower = name.toLowerCase();
+        if (lower.startsWith('wall_') ||
+            lower.startsWith('door_') ||
+            lower.contains('standoff')) {
+          continue;
+        }
+        final level = (w['levelName'] ?? w['level_name'] ?? w['level'] ?? 'L1')
+            .toString();
+        final hasExplicitCharger =
+            w.containsKey('is_charger') || w.containsKey('isCharger');
+        final isCharger = hasExplicitCharger
+            ? (w['is_charger'] == true || w['isCharger'] == true)
+            : (lower.contains('dock') || lower.contains('charge'));
+        parsed.add({
+          'name': name,
+          'levelName': level,
+          'isCharger': isCharger,
+        });
+      }
+      if (!mounted || parsed.isEmpty) return;
+      setState(() {
+        _allBuildingLocations = parsed;
+        final nonDock = parsed.where((l) => l['isCharger'] != true).toList();
+        if (nonDock.isNotEmpty && _goalController.text.isEmpty) {
+          _goalController.text = nonDock.first['name'].toString();
+        }
+        final chargers = parsed.where((l) => l['isCharger'] == true).toList();
+        if (chargers.isNotEmpty && _dockController.text.isEmpty) {
+          _dockController.text = chargers.first['name'].toString();
+        }
+      });
+    } catch (_) {}
   }
 
   Future<void> _loadMissionsList() async {
@@ -545,7 +596,14 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
   @override
   Widget build(BuildContext context) {
     final fleet = context.watch<FleetProvider>();
-    final locations = LocationsController.instance.value ?? [];
+    final locations = _allBuildingLocations.isNotEmpty
+        ? _allBuildingLocations
+        : (LocationsController.instance.value ?? [])
+            .where((l) =>
+                (l['name']?.toString().trim().isNotEmpty ?? false) &&
+                !(l['name']?.toString().toLowerCase().contains('standoff') ??
+                    false))
+            .toList();
 
     return AlertDialog(
       title: Row(
@@ -639,11 +697,13 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                       prefixIcon: Icon(Icons.flag_rounded, color: Colors.blue),
                     ),
                     hint: Text(_goalController.text.isNotEmpty ? _goalController.text : 'Select Destination'),
-                    items: locations
-                        .where((l) => !(l['name']?.toString().toLowerCase().contains('standoff') ?? false))
-                        .map((loc) {
+                    items: locations.map((loc) {
                       final name = loc['name'] as String? ?? 'Point';
-                      return DropdownMenuItem(value: name, child: Text(name));
+                      final lvl = loc['levelName']?.toString();
+                      final label = (lvl != null && lvl.isNotEmpty)
+                          ? '$name [$lvl]'
+                          : name;
+                      return DropdownMenuItem(value: name, child: Text(label));
                     }).toList(),
                     onChanged: (val) {
                       if (val != null) setState(() => _goalController.text = val);
@@ -683,7 +743,11 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                         hint: Text(_dockController.text.isNotEmpty ? _dockController.text : 'Select Dock'),
                         items: dockOptions.map((loc) {
                           final name = loc['name'] as String? ?? 'Dock';
-                          return DropdownMenuItem(value: name, child: Text(name));
+                          final lvl = loc['levelName']?.toString();
+                          final label = (lvl != null && lvl.isNotEmpty)
+                              ? '$name [$lvl]'
+                              : name;
+                          return DropdownMenuItem(value: name, child: Text(label));
                         }).toList(),
                         onChanged: (val) {
                           if (val != null) setState(() => _dockController.text = val);
@@ -722,7 +786,11 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                               hint: Text(_pickupController.text.isNotEmpty ? _pickupController.text : 'Select Pickup'),
                               items: locations.map((loc) {
                                 final name = loc['name'] as String? ?? 'Point';
-                                return DropdownMenuItem(value: name, child: Text(name));
+                                final lvl = loc['levelName']?.toString();
+                                final label = (lvl != null && lvl.isNotEmpty)
+                                    ? '$name [$lvl]'
+                                    : name;
+                                return DropdownMenuItem(value: name, child: Text(label));
                               }).toList(),
                               onChanged: (val) {
                                 if (val != null) setState(() => _pickupController.text = val);
@@ -751,7 +819,11 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                               hint: Text(_dropoffController.text.isNotEmpty ? _dropoffController.text : 'Select Dropoff'),
                               items: locations.map((loc) {
                                 final name = loc['name'] as String? ?? 'Point';
-                                return DropdownMenuItem(value: name, child: Text(name));
+                                final lvl = loc['levelName']?.toString();
+                                final label = (lvl != null && lvl.isNotEmpty)
+                                    ? '$name [$lvl]'
+                                    : name;
+                                return DropdownMenuItem(value: name, child: Text(label));
                               }).toList(),
                               onChanged: (val) {
                                 if (val != null) setState(() => _dropoffController.text = val);

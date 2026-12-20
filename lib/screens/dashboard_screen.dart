@@ -637,6 +637,7 @@ class _RobotCard extends StatelessWidget {
                               DataColumn(label: Text('BATTERY', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11))),
                               DataColumn(label: Text('LEVEL / DOCK', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11))),
                               DataColumn(label: Text('CURRENT TASK', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11))),
+                              DataColumn(label: Text('ACTION', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11))),
                             ],
                             rows: robots.map((r) {
                               final ip = fleet.getRobotIp(r.id) ?? r.ip;
@@ -734,6 +735,55 @@ class _RobotCard extends StatelessWidget {
                                           fontWeight: currentTask != null ? FontWeight.bold : FontWeight.normal,
                                         ),
                                       ),
+                                    ),
+                                  ),
+                                  DataCell(
+                                    OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      ),
+                                      icon: const Icon(Icons.ev_station_rounded, size: 14, color: Colors.amber),
+                                      label: const Text('Dock', style: TextStyle(fontSize: 11)),
+                                      onPressed: () async {
+                                        final dockWp = r.dockWaypoint?.trim();
+                                        if (dockWp == null || dockWp.isEmpty) {
+                                          DispatchFleetTaskDialog.show(
+                                            context,
+                                            initialCategory: 'dock',
+                                            initialRobotId: r.id,
+                                          );
+                                          return;
+                                        }
+                                        try {
+                                          await fleet.dispatchRmfTask(
+                                            category: 'patrol',
+                                            description: {
+                                              'places': [dockWp],
+                                              'rounds': 1,
+                                            },
+                                            fleetName: r.fleet ?? (fleet.fleets.isNotEmpty ? fleet.fleets.first.name : 'navpromini'),
+                                            robotName: r.name,
+                                          );
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text('Sending ${r.name} to $dockWp'),
+                                                backgroundColor: AppColors.success,
+                                              ),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text('Dock dispatch failed: $e'),
+                                                backgroundColor: AppColors.danger,
+                                              ),
+                                            );
+                                          }
+                                        }
+                                      },
                                     ),
                                   ),
                                 ],
