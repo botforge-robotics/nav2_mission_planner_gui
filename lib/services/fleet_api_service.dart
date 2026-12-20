@@ -582,6 +582,7 @@ class FleetApiService {
     String? topicState,
     String? liftName,
     String? doorName,
+    double? doorCloseTimeoutSec,
   }) async {
     final res = await _post('/api/v1/devices/link', body: {
       'name': name,
@@ -596,6 +597,7 @@ class FleetApiService {
       if (topicState != null && topicState.isNotEmpty) 'topicState': topicState,
       if (liftName != null && liftName.isNotEmpty) 'liftName': liftName,
       if (doorName != null && doorName.isNotEmpty) 'doorName': doorName,
+      if (doorCloseTimeoutSec != null) 'doorCloseTimeoutSec': doorCloseTimeoutSec,
     });
     return res as Map<String, dynamic>? ?? {};
   }

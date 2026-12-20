@@ -851,6 +851,7 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
             final cfg = dev['config'] is Map ? Map<String, dynamic>.from(dev['config'] as Map) : <String, dynamic>{};
             final transport = (cfg['transport'] ?? 'rmf-only').toString();
             final endpoint = (cfg['endpointUrl'] ?? cfg['brokerUrl'] ?? '').toString();
+            final autoCloseSec = (cfg['doorCloseTimeoutSec'] as num?)?.toDouble();
 
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
@@ -885,9 +886,11 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                     ),
                   ],
                 ),
-                subtitle: endpoint.isNotEmpty
-                    ? Text(endpoint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600))
-                    : const Text('RMF internal / simulated', style: TextStyle(fontSize: 11)),
+                subtitle: Text(
+                  '${endpoint.isNotEmpty ? endpoint : 'RMF internal / simulated'}'
+                  '${autoCloseSec != null ? ' • Auto-close: ${autoCloseSec == 0 ? 'Off' : '${autoCloseSec.toStringAsFixed(0)}s'}' : ''}',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -937,6 +940,9 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
     );
     final topicStateCtrl = TextEditingController(
       text: cfg['topicState']?.toString() ?? (isLift ? 'lifts/lift_E1/state' : 'doors/door_1/state'),
+    );
+    final timeoutCtrl = TextEditingController(
+      text: (cfg['doorCloseTimeoutSec'] as num?)?.toString() ?? '8',
     );
     String transport = (cfg['transport']?.toString().isNotEmpty == true)
         ? cfg['transport'].toString()
@@ -1010,6 +1016,15 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                   const SizedBox(height: 8),
                   TextField(controller: topicStateCtrl, decoration: const InputDecoration(labelText: 'State Topic')),
                 ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: timeoutCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Door Auto-Close Timeout (seconds)',
+                    hintText: '8 (0 = stay open)',
+                  ),
+                ),
               ],
             ),
           ),
@@ -1033,6 +1048,7 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                   brokerUrl: brokerCtrl.text.trim(),
                   topicCmd: topicCmdCtrl.text.trim(),
                   topicState: topicStateCtrl.text.trim(),
+                  doorCloseTimeoutSec: double.tryParse(timeoutCtrl.text.trim()),
                 );
                 await _loadDevices();
               },

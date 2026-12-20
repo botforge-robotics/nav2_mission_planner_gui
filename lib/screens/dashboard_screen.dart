@@ -1023,6 +1023,7 @@ class _DashboardDevicesControlCardState
                             final doorSt = detail['doorState']?.toString() ?? st['state']?.toString() ?? 'unknown';
                             final motionSt = detail['motionState']?.toString() ?? 'stopped';
                             final caller = detail['sessionId']?.toString() ?? '';
+                            final autoCloseSec = (detail['doorCloseTimeoutSec'] as num?)?.toDouble();
                             final isCalling = destFloor != null &&
                                 destFloor.isNotEmpty &&
                                 (destFloor != curFloor || motionSt != 'stopped');
@@ -1046,6 +1047,12 @@ class _DashboardDevicesControlCardState
                                     style: const TextStyle(fontSize: 11),
                                   ),
                                 ),
+                                if (autoCloseSec != null && autoCloseSec > 0)
+                                  Chip(
+                                    visualDensity: VisualDensity.compact,
+                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    label: Text('Auto-close: ${autoCloseSec.toStringAsFixed(0)}s', style: const TextStyle(fontSize: 11)),
+                                  ),
                                 if (caller.isNotEmpty)
                                   Chip(
                                     visualDensity: VisualDensity.compact,
