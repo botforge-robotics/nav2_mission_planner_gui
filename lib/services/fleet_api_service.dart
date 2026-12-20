@@ -559,5 +559,61 @@ class FleetApiService {
     });
     return res as Map<String, dynamic>? ?? {};
   }
+
+  // --- Devices / Physical Lifts & Doors ---
+  Future<List<Map<String, dynamic>>> getDevices() async {
+    final res = await _get('/api/v1/devices');
+    if (res is List) {
+      return res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    return [];
+  }
+
+  Future<Map<String, dynamic>> linkDeviceHardware({
+    required String name,
+    required String type, // 'lift' or 'door'
+    required String transport, // 'rmf-only', 'http', 'mqtt'
+    String? endpointUrl,
+    String? openPath,
+    String? closePath,
+    String? authHeader,
+    String? brokerUrl,
+    String? topicCmd,
+    String? topicState,
+    String? liftName,
+    String? doorName,
+  }) async {
+    final res = await _post('/api/v1/devices/link', body: {
+      'name': name,
+      'type': type,
+      'transport': transport,
+      if (endpointUrl != null && endpointUrl.isNotEmpty) 'endpointUrl': endpointUrl,
+      if (openPath != null && openPath.isNotEmpty) 'openPath': openPath,
+      if (closePath != null && closePath.isNotEmpty) 'closePath': closePath,
+      if (authHeader != null && authHeader.isNotEmpty) 'authHeader': authHeader,
+      if (brokerUrl != null && brokerUrl.isNotEmpty) 'brokerUrl': brokerUrl,
+      if (topicCmd != null && topicCmd.isNotEmpty) 'topicCmd': topicCmd,
+      if (topicState != null && topicState.isNotEmpty) 'topicState': topicState,
+      if (liftName != null && liftName.isNotEmpty) 'liftName': liftName,
+      if (doorName != null && doorName.isNotEmpty) 'doorName': doorName,
+    });
+    return res as Map<String, dynamic>? ?? {};
+  }
+
+  Future<Map<String, dynamic>> commandDevice(
+    String deviceId,
+    String command, {
+    Map<String, dynamic>? args,
+  }) async {
+    final res = await _post('/api/v1/devices/$deviceId/command', body: {
+      'command': command,
+      if (args != null) 'args': args,
+    });
+    return res as Map<String, dynamic>? ?? {};
+  }
+
+  Future<void> deleteDevice(String deviceId) async {
+    await _delete('/api/v1/devices/$deviceId');
+  }
 }
 

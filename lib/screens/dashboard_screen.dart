@@ -384,7 +384,7 @@ class _DashboardContentState extends State<_DashboardContent> {
                     sdkMode: sdkState.mode,
                     robotIp: robotIp,
                     height: 440,
-                    interactive: true,
+                    interactive: false,
                   ),
                 ],
               ),
@@ -522,7 +522,7 @@ class _RobotCard extends StatelessWidget {
       final robots = fleet.robots;
       final tasks = fleet.activeMissions;
 
-      final onlineCount = robots.where((r) => r.isActive || r.status == 'active' || r.status == 'ready' || r.status == 'moving').length;
+      final onlineCount = robots.where((r) => r.isOnline).length;
       final offlineCount = robots.length - onlineCount;
       final chargingCount = robots.where((r) => r.isCharging).length;
 
@@ -613,7 +613,7 @@ class _RobotCard extends StatelessWidget {
                             ],
                             rows: robots.map((r) {
                               final ip = fleet.getRobotIp(r.id) ?? r.ip;
-                              final isOnline = r.isActive || r.status == 'active' || r.status == 'ready' || r.status == 'moving';
+                              final isOnline = r.isOnline;
                               final isCharging = r.isCharging;
                               final currentTask = tasks.where((t) => t['robot'] == r.name || t['robot_id'] == r.id).firstOrNull;
                               final taskDesc = currentTask != null
@@ -1541,7 +1541,7 @@ class _StatGridDesktop extends StatelessWidget {
 
     if (fleet.isFleetMode) {
       final robots = fleet.robots;
-      final onlineCount = robots.where((r) => r.isActive || r.status == 'active' || r.status == 'ready' || r.status == 'moving').length;
+      final onlineCount = robots.where((r) => r.isOnline).length;
       final chargingCount = robots.where((r) => r.isCharging).length;
 
       return Column(

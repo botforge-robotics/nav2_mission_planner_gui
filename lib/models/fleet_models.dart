@@ -138,7 +138,18 @@ class FleetRobotInfo {
 
   bool get isPending => status == 'pending' || status == 'unprovisioned';
   bool get isActive => status == 'active';
-  bool get isCharging => navMode == 'CHARGING' || status == 'charging';
+  bool get isCharging =>
+      navMode?.toLowerCase() == 'charging' || status.toLowerCase() == 'charging';
+  bool get isOnline {
+    if (isPending || status == 'retired') return false;
+    final m = (navMode ?? '').toLowerCase();
+    if (m.isEmpty || m == 'offline') return false;
+    if (lastSeen != null &&
+        DateTime.now().toUtc().difference(lastSeen!.toUtc()).inSeconds > 20) {
+      return false;
+    }
+    return true;
+  }
 }
 
 class FleetLevelInfo {

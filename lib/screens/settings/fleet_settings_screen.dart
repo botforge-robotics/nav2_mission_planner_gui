@@ -27,6 +27,8 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
   bool _isConnecting = false;
   List<Map<String, dynamic>> _buildingDocks = [];
   bool _docksLoaded = false;
+  List<Map<String, dynamic>> _devices = [];
+  bool _devicesLoaded = false;
 
   @override
   void initState() {
@@ -36,7 +38,24 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
         ? fleet.fleetServerHost!
         : 'localhost';
     _portController.text = fleet.fleetServerPort.toString();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadBuildingDocks());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadBuildingDocks();
+      _loadDevices();
+    });
+  }
+
+  Future<void> _loadDevices() async {
+    final fleet = context.read<FleetProvider>();
+    if (!fleet.isFleetMode || fleet.api == null || !fleet.isAuthenticated) return;
+    try {
+      final list = await fleet.api!.getDevices();
+      if (mounted) {
+        setState(() {
+          _devices = list;
+          _devicesLoaded = true;
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadBuildingDocks() async {
@@ -628,6 +647,9 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                 _buildDocksSection(context, fleet),
 
                 const SizedBox(height: 24),
+                _buildLiftsSection(context, fleet),
+
+                const SizedBox(height: 24),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -706,12 +728,12 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
         leading: CircleAvatar(
           backgroundColor: robot.isPending
               ? Colors.amber.shade100
-              : (robot.isActive ? Colors.green.shade100 : Colors.grey.shade200),
+              : (robot.isOnline ? Colors.green.shade100 : Colors.grey.shade200),
           child: Icon(
             Icons.smart_toy_rounded,
             color: robot.isPending
                 ? Colors.amber.shade800
-                : (robot.isActive ? Colors.green.shade800 : Colors.grey.shade600),
+                : (robot.isOnline ? Colors.green.shade800 : Colors.grey.shade600),
           ),
         ),
         title: Row(
@@ -721,15 +743,21 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
               decoration: BoxDecoration(
-                color: robot.isPending ? Colors.amber.shade100 : Colors.green.shade100,
+                color: robot.isPending
+                    ? Colors.amber.shade100
+                    : (robot.isOnline ? Colors.green.shade100 : Colors.grey.shade200),
                 borderRadius: BorderRadius.circular(6),
               ),
               child: Text(
-                robot.status.toUpperCase(),
+                robot.isPending
+                    ? 'PENDING'
+                    : (robot.isOnline ? 'ONLINE' : 'OFFLINE'),
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
-                  color: robot.isPending ? Colors.amber.shade900 : Colors.green.shade900,
+                  color: robot.isPending
+                      ? Colors.amber.shade900
+                      : (robot.isOnline ? Colors.green.shade900 : Colors.grey.shade700),
                 ),
               ),
             ),
@@ -752,6 +780,289 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
         onTap: () {
           fleet.selectRobot(robot.id);
         },
+      ),
+    );
+  }
+
+  Widget _buildLiftsSection(BuildContext context, FleetProvider fleet) {
+    if (!_devicesLoaded && fleet.isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadDevices());
+    }
+    final lifts = _devices.where((d) => d['type'] == 'lift').toList();
+    final levelNames = fleet.levels.map((l) => l.name).toList();
+    if (levelNames.isEmpty) levelNames.addAll(['L1', 'L2']);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Lifts & Physical Hardware',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+            Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  tooltip: 'Refresh lifts',
+                  onPressed: _loadDevices,
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: () => _showLinkLiftDialog(context, fleet),
+                  icon: const Icon(Icons.elevator_rounded, size: 16),
+                  label: const Text('Add / Link Lift'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (lifts.isEmpty)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'No lifts configured yet. Click "Add / Link Lift" to register an RMF lift or connect a physical elevator controller over HTTP or MQTT.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+              ),
+            ),
+          )
+        else
+          ...lifts.map((lift) {
+            final id = lift['id']?.toString() ?? '';
+            final name = lift['name']?.toString() ?? 'Lift';
+            final cfg = lift['config'] is Map ? Map<String, dynamic>.from(lift['config'] as Map) : <String, dynamic>{};
+            final transport = (cfg['transport'] ?? 'rmf-only').toString();
+            final endpoint = (cfg['endpointUrl'] ?? cfg['brokerUrl'] ?? '').toString();
+            String selectedFloor = levelNames.first;
+
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const CircleAvatar(
+                          backgroundColor: Color(0xFFE0F2FE),
+                          child: Icon(Icons.elevator_rounded, color: Color(0xFF0284C7)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.blue.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(transport.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+                                  ),
+                                ],
+                              ),
+                              if (endpoint.isNotEmpty)
+                                Text(endpoint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.tune_rounded, size: 18),
+                          tooltip: 'Configure hardware',
+                          onPressed: () => _showLinkLiftDialog(context, fleet, existing: lift),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                          tooltip: 'Delete lift',
+                          onPressed: () async {
+                            await fleet.api?.deleteDevice(id);
+                            await _loadDevices();
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    StatefulBuilder(
+                      builder: (ctx, setRow) => Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          SizedBox(
+                            width: 120,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: selectedFloor,
+                              isDense: true,
+                              decoration: const InputDecoration(labelText: 'Floor', isDense: true),
+                              items: levelNames.map((f) => DropdownMenuItem(value: f, child: Text(f))).toList(),
+                              onChanged: (v) {
+                                if (v != null) setRow(() => selectedFloor = v);
+                              },
+                            ),
+                          ),
+                          FilledButton.tonalIcon(
+                            icon: const Icon(Icons.vertical_align_center_rounded, size: 16),
+                            label: const Text('Call Lift'),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await fleet.api?.commandDevice(id, 'call', args: {'destination': selectedFloor});
+                                messenger.showSnackBar(SnackBar(content: Text('Called $name to $selectedFloor')));
+                              } catch (e) {
+                                messenger.showSnackBar(SnackBar(content: Text('Lift call failed: $e')));
+                              }
+                            },
+                          ),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.door_front_door_outlined, size: 16),
+                            label: const Text('Open'),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await fleet.api?.commandDevice(id, 'open');
+                                messenger.showSnackBar(SnackBar(content: Text('Opened $name door')));
+                              } catch (e) {
+                                messenger.showSnackBar(SnackBar(content: Text('Open failed: $e')));
+                              }
+                            },
+                          ),
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.meeting_room_outlined, size: 16),
+                            label: const Text('Close'),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await fleet.api?.commandDevice(id, 'close');
+                                messenger.showSnackBar(SnackBar(content: Text('Closed $name door')));
+                              } catch (e) {
+                                messenger.showSnackBar(SnackBar(content: Text('Close failed: $e')));
+                              }
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  Future<void> _showLinkLiftDialog(
+    BuildContext context,
+    FleetProvider fleet, {
+    Map<String, dynamic>? existing,
+  }) async {
+    final cfg = existing?['config'] is Map
+        ? Map<String, dynamic>.from(existing!['config'] as Map)
+        : <String, dynamic>{};
+    final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? 'lift_1');
+    final endpointCtrl = TextEditingController(text: cfg['endpointUrl']?.toString() ?? '');
+    final openPathCtrl = TextEditingController(text: cfg['openPath']?.toString() ?? '/open');
+    final closePathCtrl = TextEditingController(text: cfg['closePath']?.toString() ?? '/close');
+    final authCtrl = TextEditingController(text: cfg['authHeader']?.toString() ?? '');
+    final brokerCtrl = TextEditingController(text: cfg['brokerUrl']?.toString() ?? 'mqtt://localhost:1883');
+    final topicCmdCtrl = TextEditingController(text: cfg['topicCmd']?.toString() ?? 'lifts/lift_1/cmd');
+    final topicStateCtrl = TextEditingController(text: cfg['topicState']?.toString() ?? 'lifts/lift_1/state');
+    String transport = (cfg['transport']?.toString().isNotEmpty == true)
+        ? cfg['transport'].toString()
+        : 'rmf-only';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: Text(existing == null ? 'Add / Link Physical Lift' : 'Configure ${existing['name']}'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Lift Name (must match RMF site lift name)',
+                    hintText: 'e.g. lift_1',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: transport,
+                  decoration: const InputDecoration(labelText: 'Hardware Transport'),
+                  items: const [
+                    DropdownMenuItem(value: 'rmf-only', child: Text('RMF Only (Simulated / Internal)')),
+                    DropdownMenuItem(value: 'http', child: Text('Physical Lift via HTTP REST')),
+                    DropdownMenuItem(value: 'mqtt', child: Text('Physical Lift via MQTT')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDlg(() => transport = v);
+                  },
+                ),
+                if (transport == 'http') ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: endpointCtrl,
+                    decoration: const InputDecoration(labelText: 'HTTP Base URL', hintText: 'http://192.168.1.50:8080'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(controller: openPathCtrl, decoration: const InputDecoration(labelText: 'Open / Call Path')),
+                  const SizedBox(height: 8),
+                  TextField(controller: closePathCtrl, decoration: const InputDecoration(labelText: 'Close Path')),
+                  const SizedBox(height: 8),
+                  TextField(controller: authCtrl, decoration: const InputDecoration(labelText: 'Auth Header (optional)')),
+                ],
+                if (transport == 'mqtt') ...[
+                  const SizedBox(height: 10),
+                  TextField(controller: brokerCtrl, decoration: const InputDecoration(labelText: 'MQTT Broker URL')),
+                  const SizedBox(height: 8),
+                  TextField(controller: topicCmdCtrl, decoration: const InputDecoration(labelText: 'Command Topic')),
+                  const SizedBox(height: 8),
+                  TextField(controller: topicStateCtrl, decoration: const InputDecoration(labelText: 'State Topic')),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                final liftName = nameCtrl.text.trim();
+                if (liftName.isEmpty) return;
+                Navigator.pop(ctx);
+                await fleet.api?.linkDeviceHardware(
+                  name: liftName,
+                  type: 'lift',
+                  transport: transport,
+                  liftName: liftName,
+                  endpointUrl: endpointCtrl.text.trim(),
+                  openPath: openPathCtrl.text.trim(),
+                  closePath: closePathCtrl.text.trim(),
+                  authHeader: authCtrl.text.trim(),
+                  brokerUrl: brokerCtrl.text.trim(),
+                  topicCmd: topicCmdCtrl.text.trim(),
+                  topicState: topicStateCtrl.text.trim(),
+                );
+                await _loadDevices();
+              },
+              child: const Text('Save Lift'),
+            ),
+          ],
+        ),
       ),
     );
   }
