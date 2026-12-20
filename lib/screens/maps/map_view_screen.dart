@@ -1753,33 +1753,6 @@ class _MapViewScreenState extends State<MapViewScreen> {
             ],
           ],
         ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: AppSpacing.sm),
-            child: TextButton.icon(
-              icon: const Icon(Icons.brush_rounded, size: 18),
-              label: const Text('Edit Map'),
-              onPressed: () async {
-                final targetMap =
-                    _activeMapName ?? ActiveMapController.instance.activeMap;
-                if (targetMap == null || targetMap.isEmpty || targetMap == 'default') {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('No active map selected to edit')),
-                  );
-                  return;
-                }
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => MapEditorScreen(mapName: targetMap),
-                  ),
-                );
-                if (mounted) {
-                  OccupancyGridView.reloadActiveMap(targetMapName: targetMap);
-                }
-              },
-            ),
-          ),
-        ],
       ),
       body: (ros2 == null && !(fleet.isFleetMode && _fleetLevelGrid != null))
           ? const Center(child: Text('Not connected.'))
@@ -3155,61 +3128,6 @@ class _DesktopStudioSidebar extends StatelessWidget {
                     label: const Text('Sync to Open-RMF Traffic', style: TextStyle(fontSize: 12)),
                   ),
                 ],
-              ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-
-          // Group 2.5: Road Network (Topological Roadway Graph)
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.sm),
-            decoration: BoxDecoration(
-              color: colors.surfaceSunken,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: roadNetworkEditorMode
-                    ? colors.primary.withValues(alpha: 0.5)
-                    : colors.border,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.alt_route_rounded,
-                        size: 14, color: colors.primary),
-                    const SizedBox(width: 6),
-                    const Text('Road Network',
-                        style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.bold)),
-                    const Spacer(),
-                    if (roadNetworkEditorMode)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: colors.primary.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text('EDITING',
-                            style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.bold,
-                                color: colors.primary)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                FilledButton.tonalIcon(
-                  onPressed: onToggleRoadNetworkEditor,
-                  icon: Icon(
-                      roadNetworkEditorMode
-                          ? Icons.check_circle_outline_rounded
-                          : Icons.edit_road_rounded,
-                      size: 14),
-                  label: Text(roadNetworkEditorMode ? 'Done' : 'Edit Road Network'),
-                ),
               ],
             ),
           ),

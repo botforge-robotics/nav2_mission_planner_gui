@@ -9,6 +9,8 @@ enum TrafficFeatureType {
   wall,
   door,
   measurement,
+  fiducial,
+  lift,
   model,
 }
 
@@ -305,6 +307,87 @@ class EditorMeasurement {
       );
 }
 
+class EditorFiducial {
+  final String id;
+  double x;
+  double y;
+  String name;
+  String levelName;
+
+  EditorFiducial({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.name,
+    this.levelName = 'L1',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'x': x,
+        'y': y,
+        'name': name,
+        'levelName': levelName,
+      };
+
+  factory EditorFiducial.fromJson(Map<String, dynamic> json) => EditorFiducial(
+        id: json['id'] as String? ?? 'fid_${DateTime.now().microsecondsSinceEpoch}',
+        x: (json['x'] as num?)?.toDouble() ?? 0.0,
+        y: (json['y'] as num?)?.toDouble() ?? 0.0,
+        name: json['name'] as String? ?? 'fiducial_1',
+        levelName: (json['levelName'] ?? json['level_name'] ?? 'L1').toString(),
+      );
+}
+
+class EditorLift {
+  String name;
+  List<String> levels;
+  double x;
+  double y;
+  double yaw;
+  double width;
+  double depth;
+  List<Map<String, dynamic>> doors;
+
+  EditorLift({
+    required this.name,
+    List<String>? levels,
+    required this.x,
+    required this.y,
+    this.yaw = 0.0,
+    this.width = 2.2,
+    this.depth = 2.2,
+    List<Map<String, dynamic>>? doors,
+  })  : levels = levels ?? ['L1', 'L2'],
+        doors = doors ?? const [];
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'levels': levels,
+        'x': x,
+        'y': y,
+        'yaw': yaw,
+        'width': width,
+        'depth': depth,
+        if (doors.isNotEmpty) 'doors': doors,
+      };
+
+  factory EditorLift.fromJson(Map<String, dynamic> json) => EditorLift(
+        name: json['name'] as String? ?? 'lift_E1',
+        levels: (json['levels'] as List?)?.map((e) => e.toString()).toList() ?? ['L1', 'L2'],
+        x: (json['x'] as num?)?.toDouble() ?? 0.0,
+        y: (json['y'] as num?)?.toDouble() ?? 0.0,
+        yaw: (json['yaw'] as num?)?.toDouble() ?? 0.0,
+        width: (json['width'] as num?)?.toDouble() ?? 2.2,
+        depth: (json['depth'] as num?)?.toDouble() ?? 2.2,
+        doors: (json['doors'] as List?)
+                ?.whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList() ??
+            const [],
+      );
+}
+
 /// A complete Building Level representation compliant with Open-RMF traffic editor
 class RmfLevelGraph {
   final String name;
@@ -313,6 +396,8 @@ class RmfLevelGraph {
   final List<EditorWall> walls;
   final List<EditorDoor> doors;
   final List<EditorMeasurement> measurements;
+  final List<EditorFiducial> fiducials;
+  final List<EditorLift> lifts;
 
   RmfLevelGraph({
     required this.name,
@@ -321,11 +406,15 @@ class RmfLevelGraph {
     List<EditorWall>? walls,
     List<EditorDoor>? doors,
     List<EditorMeasurement>? measurements,
+    List<EditorFiducial>? fiducials,
+    List<EditorLift>? lifts,
   })  : vertices = vertices ?? [],
         lanes = lanes ?? [],
         walls = walls ?? [],
         doors = doors ?? [],
-        measurements = measurements ?? [];
+        measurements = measurements ?? [],
+        fiducials = fiducials ?? [],
+        lifts = lifts ?? [];
 
   Map<String, dynamic> toJson() => {
         'name': name,
@@ -334,6 +423,8 @@ class RmfLevelGraph {
         'walls': walls.map((w) => w.toJson()).toList(),
         'doors': doors.map((d) => d.toJson()).toList(),
         'measurements': measurements.map((m) => m.toJson()).toList(),
+        'fiducials': fiducials.map((f) => f.toJson()).toList(),
+        'lifts': lifts.map((l) => l.toJson()).toList(),
       };
 
   factory RmfLevelGraph.fromJson(Map<String, dynamic> json, {String defaultName = 'L1'}) {
@@ -343,6 +434,8 @@ class RmfLevelGraph {
     final rawWalls = (json['walls'] as List? ?? []).cast<Map<String, dynamic>>();
     final rawDoors = (json['doors'] as List? ?? []).cast<Map<String, dynamic>>();
     final rawMeasurements = (json['measurements'] as List? ?? []).cast<Map<String, dynamic>>();
+    final rawFiducials = (json['fiducials'] as List? ?? []).cast<Map<String, dynamic>>();
+    final rawLifts = (json['lifts'] as List? ?? []).cast<Map<String, dynamic>>();
 
     return RmfLevelGraph(
       name: name,
@@ -351,6 +444,8 @@ class RmfLevelGraph {
       walls: rawWalls.map((w) => EditorWall.fromJson(w)).toList(),
       doors: rawDoors.map((d) => EditorDoor.fromJson(d)).toList(),
       measurements: rawMeasurements.map((m) => EditorMeasurement.fromJson(m)).toList(),
+      fiducials: rawFiducials.map((f) => EditorFiducial.fromJson(f)).toList(),
+      lifts: rawLifts.map((l) => EditorLift.fromJson(l)).toList(),
     );
   }
 

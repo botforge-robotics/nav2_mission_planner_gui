@@ -15,6 +15,7 @@ import '../../services/sdk_api_service.dart';
 import '../../services/zones_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/map/occupancy_grid_view.dart';
+import 'map_editor_screen.dart';
 
 /// Full-featured RMF Traffic Editor matching https://github.com/open-rmf/rmf_traffic_editor
 /// Provides tools for:
@@ -124,6 +125,9 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
         final allLanes = List<Map<String, dynamic>>.from(graphData['lanes'] as List? ?? []);
         final allWalls = List<Map<String, dynamic>>.from(graphData['walls'] as List? ?? []);
         final allDoors = List<Map<String, dynamic>>.from(graphData['doors'] as List? ?? []);
+        final allMeasurements = List<Map<String, dynamic>>.from(graphData['measurements'] as List? ?? []);
+        final allFiducials = List<Map<String, dynamic>>.from(graphData['fiducials'] as List? ?? []);
+        final allLifts = List<Map<String, dynamic>>.from(graphData['lifts'] as List? ?? []);
 
         final levelVertices = allWaypoints
             .where((w) => w['levelName'] == levelName || w['level_name'] == levelName || w['level'] == levelName || !w.containsKey('levelName'))
@@ -146,12 +150,33 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
             .map((d) => EditorDoor.fromJson(d))
             .toList();
 
+        final levelMeasurements = allMeasurements
+            .where((m) => vertexIds.contains(m['start_idx']) && vertexIds.contains(m['end_idx']))
+            .map((m) => EditorMeasurement.fromJson(m))
+            .toList();
+
+        final levelFiducials = allFiducials
+            .where((f) => (f['levelName'] ?? f['level_name'] ?? levelName) == levelName)
+            .map((f) => EditorFiducial.fromJson(f))
+            .toList();
+
+        final levelLifts = allLifts
+            .where((l) {
+              final lvls = (l['levels'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+              return lvls.isEmpty || lvls.contains(levelName);
+            })
+            .map((l) => EditorLift.fromJson(l))
+            .toList();
+
         _graph = RmfLevelGraph(
           name: levelName,
           vertices: levelVertices,
           lanes: levelLanes,
           walls: levelWalls,
           doors: levelDoors,
+          measurements: levelMeasurements,
+          fiducials: levelFiducials,
+          lifts: levelLifts,
         );
         final lvlInfo = fleet.levels.where((l) => l.name == levelName).firstOrNull;
         if (lvlInfo != null) {
@@ -330,11 +355,21 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           return m;
         }).toList();
 
+        final otherFiducials = List<Map<String, dynamic>>.from(existingGraph['fiducials'] as List? ?? [])
+            .where((f) => (f['levelName'] ?? f['level_name']) != levelName)
+            .toList();
+        final existingLifts = List<Map<String, dynamic>>.from(existingGraph['lifts'] as List? ?? []);
+        final liftNames = _graph.lifts.map((l) => l.name).toSet();
+        final preservedLifts = existingLifts.where((l) => !liftNames.contains(l['name'])).toList();
+
         final updatedGraph = {
           'waypoints': [...otherWaypoints, ...levelWaypointsJson],
           'lanes': [...otherLanes, ...levelLanesJson],
           'walls': _graph.walls.map((w) => w.toJson()).toList(),
           'doors': _graph.doors.map((d) => d.toJson()).toList(),
+          'measurements': _graph.measurements.map((m) => m.toJson()).toList(),
+          'fiducials': [...otherFiducials, ..._graph.fiducials.map((f) => f.toJson())],
+          'lifts': [...preservedLifts, ..._graph.lifts.map((l) => l.toJson())],
         };
 
         if (bId != null && bId.isNotEmpty) {
@@ -418,6 +453,15 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
         break;
       case TrafficFeatureType.door:
         _handleEdgeTap(world, isWall: false, isDoor: true);
+        break;
+      case TrafficFeatureType.measurement:
+        _handleMeasurementTap(world);
+        break;
+      case TrafficFeatureType.fiducial:
+        _addFiducialAt(world);
+        break;
+      case TrafficFeatureType.lift:
+        _addLiftAt(world);
         break;
       default:
         break;
@@ -562,6 +606,117 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
         duration: const Duration(seconds: 1),
       ),
     );
+  }
+
+  void _addFiducialAt(Offset world) {
+    final fid = EditorFiducial(
+      id: 'fid_${DateTime.now().millisecondsSinceEpoch}',
+      x: double.parse(world.dx.toStringAsFixed(2)),
+      y: double.parse(world.dy.toStringAsFixed(2)),
+      name: 'fid_${_graph.fiducials.length + 1}',
+      levelName: _activeLevelName ?? 'L1',
+    );
+    setState(() => _graph.fiducials.add(fid));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Added fiducial ${fid.name} at (${fid.x}, ${fid.y})m'), duration: const Duration(seconds: 2)),
+    );
+  }
+
+  Future<void> _addLiftAt(Offset world) async {
+    final lx = double.parse(world.dx.toStringAsFixed(2));
+    final ly = double.parse(world.dy.toStringAsFixed(2));
+    final nameCtrl = TextEditingController(text: 'lift_E${_graph.lifts.length + 1}');
+    final levelsCtrl = TextEditingController(text: 'L1,L2');
+    final sizeCtrl = TextEditingController(text: '2.2');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Place Open-RMF Lift'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Lift Name', hintText: 'lift_E1')),
+            const SizedBox(height: 8),
+            TextField(controller: levelsCtrl, decoration: const InputDecoration(labelText: 'Floors (comma-separated)', hintText: 'L1,L2')),
+            const SizedBox(height: 8),
+            TextField(controller: sizeCtrl, decoration: const InputDecoration(labelText: 'Cabin Size (m)', hintText: '2.2')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Place Lift')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final w = double.tryParse(sizeCtrl.text.trim()) ?? 2.2;
+    final lvls = levelsCtrl.text.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    setState(() {
+      _graph.lifts.add(EditorLift(
+        name: nameCtrl.text.trim().isEmpty ? 'lift_E1' : nameCtrl.text.trim(),
+        levels: lvls.isEmpty ? ['L1', 'L2'] : lvls,
+        x: lx,
+        y: ly,
+        width: w,
+        depth: w,
+      ));
+    });
+  }
+
+  Future<void> _handleMeasurementTap(Offset world) async {
+    final vId = 'meas_v_${DateTime.now().millisecondsSinceEpoch}';
+    final v = EditorVertex(
+      id: vId,
+      x: double.parse(world.dx.toStringAsFixed(2)),
+      y: double.parse(world.dy.toStringAsFixed(2)),
+    );
+    setState(() => _graph.vertices.add(v));
+    if (_edgeStartVertexId == null) {
+      setState(() => _edgeStartVertexId = vId);
+      return;
+    }
+    final startV = _graph.vertices.where((e) => e.id == _edgeStartVertexId).firstOrNull;
+    final startId = _edgeStartVertexId!;
+    setState(() => _edgeStartVertexId = null);
+    if (startV == null) return;
+    final dist = sqrt(pow(v.x - startV.x, 2) + pow(v.y - startV.y, 2));
+    final res = _effectiveGrid.info.resolution > 0 ? _effectiveGrid.info.resolution : 0.05;
+    final pxDist = dist / res;
+    final ctrl = TextEditingController(text: dist.toStringAsFixed(2));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Measurement / Scale Calibration'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Measured: ${dist.toStringAsFixed(2)} m (${pxDist.toStringAsFixed(0)} px @ ${res.toStringAsFixed(4)} m/px)'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Real-world Distance (m)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save Measurement')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      final realDist = double.tryParse(ctrl.text.trim()) ?? dist;
+      setState(() {
+        _graph.measurements.add(EditorMeasurement(
+          id: 'meas_${DateTime.now().millisecondsSinceEpoch}',
+          startVertexId: startId,
+          endVertexId: vId,
+          distanceMeters: realDist,
+        ));
+      });
+    }
   }
 
   void _onCanvasSecondaryTap(Offset world) {
@@ -753,6 +908,19 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           ],
         ),
         actions: [
+          TextButton.icon(
+            icon: const Icon(Icons.brush_rounded, size: 18),
+            label: const Text('Edit Map'),
+            onPressed: () async {
+              final targetMap = _activeLevelName ?? 'L1';
+              await Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => MapEditorScreen(mapName: targetMap),
+                ),
+              );
+              if (mounted) _loadBuildingGraph();
+            },
+          ),
           IconButton(
             tooltip: 'Export building.yaml',
             icon: const Icon(Icons.code_rounded),
@@ -877,6 +1045,9 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
           _toolButton(TrafficFeatureType.lane, Icons.alt_route_rounded, 'Lane'),
           _toolButton(TrafficFeatureType.wall, Icons.fence_rounded, 'Wall'),
           _toolButton(TrafficFeatureType.door, Icons.sensor_door_outlined, 'Door'),
+          _toolButton(TrafficFeatureType.measurement, Icons.straighten_rounded, 'Scale'),
+          _toolButton(TrafficFeatureType.fiducial, Icons.qr_code_2_rounded, 'Fiducial'),
+          _toolButton(TrafficFeatureType.lift, Icons.elevator_rounded, 'Lift'),
           if (_edgeStartVertexId != null) ...[
             const Divider(),
             Padding(
@@ -964,6 +1135,17 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
         break;
       case TrafficFeatureType.door:
         text = _edgeStartVertexId == null ? 'Click start vertex for door.' : 'Click end vertex to place motorized door.';
+        break;
+      case TrafficFeatureType.measurement:
+        text = _edgeStartVertexId == null
+            ? 'Click first point to measure distance / calibrate scale.'
+            : 'Click second point to record measurement.';
+        break;
+      case TrafficFeatureType.fiducial:
+        text = 'Click map to place a multi-floor alignment fiducial point.';
+        break;
+      case TrafficFeatureType.lift:
+        text = 'Click map to place an Open-RMF lift cabin.';
         break;
       default:
         text = '';
@@ -2435,6 +2617,66 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
         )..layout();
         distPainter.paint(canvas, sp + const Offset(8, -8));
       }
+    }
+
+    // 6. Draw Measurements (Scale Calibration)
+    final measPaint = Paint()
+      ..color = const Color(0xFFF59E0B)
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke;
+    for (final m in graph.measurements) {
+      final s = graph.vertices.where((v) => v.id == m.startVertexId).firstOrNull;
+      final e = graph.vertices.where((v) => v.id == m.endVertexId).firstOrNull;
+      if (s == null || e == null) continue;
+      final p1 = _worldToScreen(s.x, s.y);
+      final p2 = _worldToScreen(e.x, e.y);
+      canvas.drawLine(p1, p2, measPaint);
+      canvas.drawCircle(p1, 4, Paint()..color = const Color(0xFFF59E0B));
+      canvas.drawCircle(p2, 4, Paint()..color = const Color(0xFFF59E0B));
+      final mid = Offset((p1.dx + p2.dx) / 2, (p1.dy + p2.dy) / 2);
+      final tp = TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: '${m.distanceMeters.toStringAsFixed(2)} m',
+          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.amber, backgroundColor: Colors.black87),
+        ),
+      )..layout();
+      tp.paint(canvas, mid + const Offset(4, -12));
+    }
+
+    // 7. Draw Fiducials (Multi-Floor Alignment Points)
+    for (final f in graph.fiducials) {
+      final pf = _worldToScreen(f.x, f.y);
+      canvas.drawCircle(pf, 8, Paint()..color = const Color(0xFFEC4899)..style = PaintingStyle.stroke..strokeWidth = 2.0);
+      canvas.drawLine(pf + const Offset(-10, 0), pf + const Offset(10, 0), Paint()..color = const Color(0xFFEC4899)..strokeWidth = 1.5);
+      canvas.drawLine(pf + const Offset(0, -10), pf + const Offset(0, 10), Paint()..color = const Color(0xFFEC4899)..strokeWidth = 1.5);
+      final fp = TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: 'FID: ${f.name}',
+          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFF472B6), backgroundColor: Colors.black87),
+        ),
+      )..layout();
+      fp.paint(canvas, pf + const Offset(10, -8));
+    }
+
+    // 8. Draw Lifts (Open-RMF Elevator Cabins)
+    for (final lift in graph.lifts) {
+      final pl = _worldToScreen(lift.x, lift.y);
+      final res = grid.info.resolution > 0 ? grid.info.resolution : 0.05;
+      final wPx = lift.width / res;
+      final dPx = lift.depth / res;
+      final rect = Rect.fromCenter(center: pl, width: wPx, height: dPx);
+      canvas.drawRect(rect, Paint()..color = const Color(0xFF6366F1).withValues(alpha: 0.22));
+      canvas.drawRect(rect, Paint()..color = const Color(0xFF818CF8)..style = PaintingStyle.stroke..strokeWidth = 2.0);
+      final lp = TextPainter(
+        textDirection: TextDirection.ltr,
+        text: TextSpan(
+          text: 'LIFT: ${lift.name} (${lift.levels.join('/')})',
+          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white, backgroundColor: Color(0xFF4F46E5)),
+        ),
+      )..layout();
+      lp.paint(canvas, pl + Offset(-lp.width / 2, -lp.height / 2));
     }
   }
 
