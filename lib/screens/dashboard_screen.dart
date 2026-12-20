@@ -1091,50 +1091,51 @@ class _DashboardDevicesControlCardState
                                       content: Text('Lift call failed: $e')));
                                 }
                               },
-                              child: const Text('Call',
+                              child: const Text('Call Lift',
+                                  style: TextStyle(fontSize: 12)),
+                            ),
+                          ] else ...[
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                              ),
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                try {
+                                  await fleet.api?.commandDevice(id, 'open');
+                                  messenger.showSnackBar(
+                                      SnackBar(content: Text('Opened $name')));
+                                } catch (e) {
+                                  messenger.showSnackBar(
+                                      SnackBar(content: Text('Open failed: $e')));
+                                }
+                              },
+                              child: const Text('Open',
+                                  style: TextStyle(fontSize: 12)),
+                            ),
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                              ),
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                try {
+                                  await fleet.api?.commandDevice(id, 'close');
+                                  messenger.showSnackBar(
+                                      SnackBar(content: Text('Closed $name')));
+                                } catch (e) {
+                                  messenger.showSnackBar(
+                                      SnackBar(content: Text('Close failed: $e')));
+                                }
+                              },
+                              child: const Text('Close',
                                   style: TextStyle(fontSize: 12)),
                             ),
                           ],
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                            ),
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              try {
-                                await fleet.api?.commandDevice(id, 'open');
-                                messenger.showSnackBar(
-                                    SnackBar(content: Text('Opened $name')));
-                              } catch (e) {
-                                messenger.showSnackBar(
-                                    SnackBar(content: Text('Open failed: $e')));
-                              }
-                            },
-                            child: const Text('Open',
-                                style: TextStyle(fontSize: 12)),
-                          ),
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 10),
-                            ),
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              try {
-                                await fleet.api?.commandDevice(id, 'close');
-                                messenger.showSnackBar(
-                                    SnackBar(content: Text('Closed $name')));
-                              } catch (e) {
-                                messenger.showSnackBar(
-                                    SnackBar(content: Text('Close failed: $e')));
-                              }
-                            },
-                            child: const Text('Close',
-                                style: TextStyle(fontSize: 12)),
-                          ),
                         ],
                       ),
                     ],
