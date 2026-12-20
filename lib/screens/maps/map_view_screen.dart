@@ -106,6 +106,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final level = fleet.selectedLevel;
     if (level == null || level.id == _loadedFleetLevelId) return;
     _loadedFleetLevelId = level.id;
+    LocationsController.instance.refreshFromFleet(fleet, levelName: level.name);
     final grid = await FleetLevelMapLoader.loadLevelGrid(fleet, level);
     if (!mounted || fleet.selectedLevelId != level.id) return;
     if (grid != null) {

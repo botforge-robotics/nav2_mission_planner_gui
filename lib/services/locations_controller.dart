@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../providers/fleet_provider.dart';
+import 'road_network_controller.dart';
 import 'sdk_api_service.dart';
 
 /// Saved locations, shared live across every mounted screen — mirrors
@@ -86,6 +87,7 @@ class LocationsController extends ValueNotifier<List<Map<String, dynamic>>?> {
         });
       }
       value = parsed;
+      RoadNetworkController.instance.populateFromGraph(targetLevel ?? 'L1', graph);
     } catch (_) {
       // Best-effort: keep last known locations on transient errors.
     }

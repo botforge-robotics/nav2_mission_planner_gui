@@ -358,80 +358,66 @@ class _DashboardContentState extends State<_DashboardContent> {
     if (isDesktop) {
       return Padding(
         padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Left Column (flex: 6): Robot Hero & Large Live Map
-            Expanded(
-              flex: 6,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _hoveringMap,
-                builder: (context, lockScroll, _) => ListView(
-                  physics: lockScroll ? const NeverScrollableScrollPhysics() : null,
-                  padding: EdgeInsets.zero,
-                  children: [
-                  if (_activeRobotInteraction != null) ...[
-                    _buildRobotScreenActiveBanner(),
-                    const SizedBox(height: AppSpacing.lg),
-                  ],
-                  if (battery != null &&
-                      battery <= 15 &&
-                      !charging &&
-                      !fleet.isFleetMode) ...[
-                    _LowBatteryBanner(percentage: battery),
-                    const SizedBox(height: AppSpacing.lg),
-                  ],
-                  _RobotCard(
-                      robot: widget.robot,
-                      telemetry: telemetry,
-                      sdkState: sdkState),
-                  const SizedBox(height: AppSpacing.lg),
-                  if (fleet.isFleetMode)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _hoveringMap,
+          builder: (context, lockScroll, _) => ListView(
+            physics: lockScroll ? const NeverScrollableScrollPhysics() : null,
+            padding: EdgeInsets.zero,
+            children: [
+              if (_activeRobotInteraction != null) ...[
+                _buildRobotScreenActiveBanner(),
+                const SizedBox(height: AppSpacing.lg),
+              ],
+              if (battery != null &&
+                  battery <= 15 &&
+                  !charging &&
+                  !fleet.isFleetMode) ...[
+                _LowBatteryBanner(percentage: battery),
+                const SizedBox(height: AppSpacing.lg),
+              ],
+              _RobotCard(
+                  robot: widget.robot,
+                  telemetry: telemetry,
+                  sdkState: sdkState),
+              const SizedBox(height: AppSpacing.lg),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 6,
+                    child: _MapPreviewCard(
+                      ros2: widget.ros2,
+                      mapName: sdkState.mapName,
+                      sdkMode: sdkState.mode,
+                      robotIp: robotIp,
+                      height: 460,
+                      interactive: true,
+                      onHoverChanged: (h) => _hoveringMap.value = h,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.lg),
+                  Expanded(
+                    flex: 5,
+                    child: Column(
                       children: [
-                        Expanded(
-                          flex: 3,
-                          child: _DashboardTasksOverviewCard(robotIp: robotIp),
-                        ),
-                        const SizedBox(width: AppSpacing.lg),
-                        const Expanded(
-                          flex: 2,
-                          child: _DashboardDevicesControlCard(),
-                        ),
+                        _DashboardTasksOverviewCard(robotIp: robotIp),
+                        if (fleet.isFleetMode) ...[
+                          const SizedBox(height: AppSpacing.lg),
+                          const _DashboardDevicesControlCard(),
+                        ],
                       ],
-                    )
-                  else
-                    _DashboardTasksOverviewCard(robotIp: robotIp),
-                  const SizedBox(height: AppSpacing.lg),
-                  _MapPreviewCard(
-                    ros2: widget.ros2,
-                    mapName: sdkState.mapName,
-                    sdkMode: sdkState.mode,
-                    robotIp: robotIp,
-                    height: 440,
-                    interactive: true,
-                    onHoverChanged: (h) => _hoveringMap.value = h,
+                    ),
                   ),
                 ],
               ),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.xl),
-            // Right Column (flex: 4): Telemetry Grid & Alerts Stream
-            Expanded(
-              flex: 4,
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
-                  _StatGridDesktop(
-                      telemetry: telemetry, sdkState: sdkState),
-                  const SizedBox(height: AppSpacing.lg),
-                  _AlertsCard(robotIp: robotIp),
-                ],
-              ),
-            ),
-          ],
+              if (!fleet.isFleetMode) ...[
+                const SizedBox(height: AppSpacing.lg),
+                _StatGridDesktop(telemetry: telemetry, sdkState: sdkState),
+              ],
+              const SizedBox(height: AppSpacing.lg),
+              _AlertsCard(robotIp: robotIp),
+            ],
+          ),
         ),
       );
     }

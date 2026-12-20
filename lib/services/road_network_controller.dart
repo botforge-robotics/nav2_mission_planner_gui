@@ -61,7 +61,7 @@ class RoadNetworkController extends ValueNotifier<RoadNetwork?> {
     }
   }
 
-  /// Manually triggers immediate road rerouting via RouteServer.
+  /// Triggers immediate road rerouting via RouteServer.
   Future<bool> triggerReroute(SdkApiService api) async {
     try {
       final resp = await api.triggerRoadReroute();
@@ -69,5 +69,50 @@ class RoadNetworkController extends ValueNotifier<RoadNetwork?> {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Populates [RoadNetworkController] from the Fleet Server building graph for [levelName].
+  void populateFromGraph(String levelName, Map<String, dynamic> graph) {
+    _currentMap = levelName;
+    final rawWps = graph['waypoints'] as List? ?? const [];
+    final rawLanes = graph['lanes'] as List? ?? const [];
+    final nodes = <RoadNode>[];
+    final idToIdx = <String, int>{};
+
+    for (final item in rawWps) {
+      if (item is! Map) continue;
+      final w = Map<String, dynamic>.from(item);
+      final wLvl = (w['levelName'] ?? w['level_name'] ?? w['level'])?.toString();
+      if (wLvl != null && wLvl != levelName) continue;
+      final rawId = w['id']?.toString() ?? '';
+      final idx = nodes.length;
+      if (rawId.isNotEmpty) idToIdx[rawId] = idx;
+      nodes.add(RoadNode(
+        id: idx,
+        name: (w['name'] ?? rawId).toString(),
+        x: (w['x'] as num?)?.toDouble() ?? 0.0,
+        y: (w['y'] as num?)?.toDouble() ?? 0.0,
+      ));
+    }
+
+    final edges = <RoadEdge>[];
+    for (final item in rawLanes) {
+      if (item is! Map) continue;
+      final l = Map<String, dynamic>.from(item);
+      final fromKey = (l['fromId'] ?? l['start_idx'])?.toString();
+      final toKey = (l['toId'] ?? l['end_idx'])?.toString();
+      final sIdx = fromKey != null ? idToIdx[fromKey] : null;
+      final eIdx = toKey != null ? idToIdx[toKey] : null;
+      if (sIdx == null || eIdx == null) continue;
+      edges.add(RoadEdge(
+        id: edges.length,
+        startId: sIdx,
+        endId: eIdx,
+        bidirectional: l['bidirectional'] != false,
+        speedLimit: (l['speed_limit'] as num?)?.toDouble(),
+      ));
+    }
+
+    value = RoadNetwork(mapName: levelName, nodes: nodes, edges: edges);
   }
 }
