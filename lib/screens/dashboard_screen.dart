@@ -376,7 +376,23 @@ class _DashboardContentState extends State<_DashboardContent> {
                       telemetry: telemetry,
                       sdkState: sdkState),
                   const SizedBox(height: AppSpacing.lg),
-                  _DashboardTasksOverviewCard(robotIp: robotIp),
+                  if (fleet.isFleetMode)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: _DashboardTasksOverviewCard(robotIp: robotIp),
+                        ),
+                        const SizedBox(width: AppSpacing.lg),
+                        const Expanded(
+                          flex: 2,
+                          child: _DashboardDevicesControlCard(),
+                        ),
+                      ],
+                    )
+                  else
+                    _DashboardTasksOverviewCard(robotIp: robotIp),
                   const SizedBox(height: AppSpacing.lg),
                   _MapPreviewCard(
                     ros2: widget.ros2,
@@ -442,6 +458,13 @@ class _DashboardContentState extends State<_DashboardContent> {
             delay: nextDelay(),
             child: _DashboardTasksOverviewCard(robotIp: robotIp),
           ),
+          if (fleet.isFleetMode) ...[
+            const SizedBox(height: AppSpacing.lg),
+            FadeSlideIn(
+              delay: nextDelay(),
+              child: const _DashboardDevicesControlCard(),
+            ),
+          ],
           if (!fleet.isFleetMode) ...[
             const SizedBox(height: AppSpacing.lg),
             FadeSlideIn(
@@ -816,6 +839,236 @@ class _RobotCard extends StatelessWidget {
       ),
     );
       },
+    );
+  }
+}
+
+/// Live Lift & Door Controls shown on Dashboard beside Task Overview in Fleet Mode.
+class _DashboardDevicesControlCard extends StatefulWidget {
+  const _DashboardDevicesControlCard();
+
+  @override
+  State<_DashboardDevicesControlCard> createState() =>
+      _DashboardDevicesControlCardState();
+}
+
+class _DashboardDevicesControlCardState
+    extends State<_DashboardDevicesControlCard> {
+  List<Map<String, dynamic>> _devices = [];
+  bool _loaded = false;
+  final Map<String, String> _selectedFloors = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadDevices());
+  }
+
+  Future<void> _loadDevices() async {
+    final fleet = context.read<FleetProvider>();
+    if (!fleet.isFleetMode || fleet.api == null || !fleet.isAuthenticated) return;
+    try {
+      final list = await fleet.api!.getDevices();
+      if (mounted) {
+        setState(() {
+          _devices = list;
+          _loaded = true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context);
+    final fleet = context.watch<FleetProvider>();
+    if (!_loaded && fleet.isAuthenticated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadDevices());
+    }
+    final liftsAndDoors =
+        _devices.where((d) => d['type'] == 'lift' || d['type'] == 'door').toList();
+    final levelNames = fleet.levels.map((l) => l.name).toList();
+    if (levelNames.isEmpty) levelNames.addAll(['L1', 'L2']);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.elevator_rounded, size: 18, color: colors.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Lifts & Doors Control',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  tooltip: 'Refresh lifts & doors',
+                  onPressed: _loadDevices,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            if (liftsAndDoors.isEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  'No lifts or doors configured. Add them in Settings → Fleet Server → Lifts & Doors Configuration.',
+                  style: TextStyle(fontSize: 12, color: colors.textSecondary),
+                ),
+              )
+            else
+              ...liftsAndDoors.map((dev) {
+                final id = dev['id']?.toString() ?? '';
+                final name = dev['name']?.toString() ?? 'Device';
+                final isLift = dev['type'] == 'lift';
+                final floor = _selectedFloors[id] ?? levelNames.first;
+
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colors.background,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            isLift
+                                ? Icons.elevator_rounded
+                                : Icons.sensor_door_outlined,
+                            size: 16,
+                            color: isLift ? colors.primary : Colors.amber.shade700,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            name,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                          const Spacer(),
+                          Text(
+                            isLift ? 'LIFT' : 'DOOR',
+                            style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: colors.textSecondary),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (isLift) ...[
+                            SizedBox(
+                              width: 88,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: levelNames.contains(floor)
+                                    ? floor
+                                    : levelNames.first,
+                                isDense: true,
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 6),
+                                ),
+                                items: levelNames
+                                    .map((f) => DropdownMenuItem(
+                                        value: f,
+                                        child: Text(f,
+                                            style:
+                                                const TextStyle(fontSize: 12))))
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v != null) {
+                                    setState(() => _selectedFloors[id] = v);
+                                  }
+                                },
+                              ),
+                            ),
+                            FilledButton.tonal(
+                              style: FilledButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 10),
+                              ),
+                              onPressed: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                try {
+                                  await fleet.api?.commandDevice(id, 'call',
+                                      args: {'destination': floor});
+                                  messenger.showSnackBar(SnackBar(
+                                      content: Text('Called $name to $floor')));
+                                } catch (e) {
+                                  messenger.showSnackBar(SnackBar(
+                                      content: Text('Lift call failed: $e')));
+                                }
+                              },
+                              child: const Text('Call',
+                                  style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await fleet.api?.commandDevice(id, 'open');
+                                messenger.showSnackBar(
+                                    SnackBar(content: Text('Opened $name')));
+                              } catch (e) {
+                                messenger.showSnackBar(
+                                    SnackBar(content: Text('Open failed: $e')));
+                              }
+                            },
+                            child: const Text('Open',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                          OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
+                            ),
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await fleet.api?.commandDevice(id, 'close');
+                                messenger.showSnackBar(
+                                    SnackBar(content: Text('Closed $name')));
+                              } catch (e) {
+                                messenger.showSnackBar(
+                                    SnackBar(content: Text('Close failed: $e')));
+                              }
+                            },
+                            child: const Text('Close',
+                                style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+          ],
+        ),
+      ),
     );
   }
 }

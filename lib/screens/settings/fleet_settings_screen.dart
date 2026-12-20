@@ -788,9 +788,7 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
     if (!_devicesLoaded && fleet.isAuthenticated) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadDevices());
     }
-    final lifts = _devices.where((d) => d['type'] == 'lift').toList();
-    final levelNames = fleet.levels.map((l) => l.name).toList();
-    if (levelNames.isEmpty) levelNames.addAll(['L1', 'L2']);
+    final devices = _devices.where((d) => d['type'] == 'lift' || d['type'] == 'door').toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -799,23 +797,34 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             const Text(
-              'Lifts & Physical Hardware',
+              'Lifts & Doors Configuration',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
-            Row(
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 IconButton(
                   icon: const Icon(Icons.refresh_rounded, size: 18),
-                  tooltip: 'Refresh lifts',
+                  tooltip: 'Refresh lifts & doors',
                   onPressed: _loadDevices,
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: () => _showLinkLiftDialog(context, fleet),
+                  onPressed: () => _showLinkDeviceDialog(context, fleet, defaultType: 'lift'),
                   icon: const Icon(Icons.elevator_rounded, size: 16),
-                  label: const Text('Add / Link Lift'),
+                  label: const Text('Add Lift'),
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _showLinkDeviceDialog(context, fleet, defaultType: 'door'),
+                  icon: const Icon(Icons.sensor_door_outlined, size: 16),
+                  label: const Text('Add Door'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
                 ),
               ],
@@ -823,137 +832,77 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
           ],
         ),
         const SizedBox(height: 6),
-        if (lifts.isEmpty)
+        if (devices.isEmpty)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Text(
-                'No lifts configured yet. Click "Add / Link Lift" to register an RMF lift or connect a physical elevator controller over HTTP or MQTT.',
+                'No lifts or doors configured yet. Add an RMF or physical HTTP/MQTT lift or door here; live controls appear beside Task Overview on the Dashboard.',
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
               ),
             ),
           )
         else
-          ...lifts.map((lift) {
-            final id = lift['id']?.toString() ?? '';
-            final name = lift['name']?.toString() ?? 'Lift';
-            final cfg = lift['config'] is Map ? Map<String, dynamic>.from(lift['config'] as Map) : <String, dynamic>{};
+          ...devices.map((dev) {
+            final id = dev['id']?.toString() ?? '';
+            final name = dev['name']?.toString() ?? 'Device';
+            final type = dev['type']?.toString() ?? 'lift';
+            final isLift = type == 'lift';
+            final cfg = dev['config'] is Map ? Map<String, dynamic>.from(dev['config'] as Map) : <String, dynamic>{};
             final transport = (cfg['transport'] ?? 'rmf-only').toString();
             final endpoint = (cfg['endpointUrl'] ?? cfg['brokerUrl'] ?? '').toString();
-            String selectedFloor = levelNames.first;
 
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              child: ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: isLift ? const Color(0xFFE0F2FE) : const Color(0xFFFEF3C7),
+                  child: Icon(
+                    isLift ? Icons.elevator_rounded : Icons.sensor_door_outlined,
+                    color: isLift ? const Color(0xFF0284C7) : const Color(0xFFD97706),
+                  ),
+                ),
+                title: Row(
                   children: [
-                    Row(
-                      children: [
-                        const CircleAvatar(
-                          backgroundColor: Color(0xFFE0F2FE),
-                          child: Icon(Icons.elevator_rounded, color: Color(0xFF0284C7)),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: Colors.blue.withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(transport.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
-                                  ),
-                                ],
-                              ),
-                              if (endpoint.isNotEmpty)
-                                Text(endpoint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.tune_rounded, size: 18),
-                          tooltip: 'Configure hardware',
-                          onPressed: () => _showLinkLiftDialog(context, fleet, existing: lift),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
-                          tooltip: 'Delete lift',
-                          onPressed: () async {
-                            await fleet.api?.deleteDevice(id);
-                            await _loadDevices();
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    StatefulBuilder(
-                      builder: (ctx, setRow) => Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: 120,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: selectedFloor,
-                              isDense: true,
-                              decoration: const InputDecoration(labelText: 'Floor', isDense: true),
-                              items: levelNames.map((f) => DropdownMenuItem(value: f, child: Text(f))).toList(),
-                              onChanged: (v) {
-                                if (v != null) setRow(() => selectedFloor = v);
-                              },
-                            ),
-                          ),
-                          FilledButton.tonalIcon(
-                            icon: const Icon(Icons.vertical_align_center_rounded, size: 16),
-                            label: const Text('Call Lift'),
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              try {
-                                await fleet.api?.commandDevice(id, 'call', args: {'destination': selectedFloor});
-                                messenger.showSnackBar(SnackBar(content: Text('Called $name to $selectedFloor')));
-                              } catch (e) {
-                                messenger.showSnackBar(SnackBar(content: Text('Lift call failed: $e')));
-                              }
-                            },
-                          ),
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.door_front_door_outlined, size: 16),
-                            label: const Text('Open'),
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              try {
-                                await fleet.api?.commandDevice(id, 'open');
-                                messenger.showSnackBar(SnackBar(content: Text('Opened $name door')));
-                              } catch (e) {
-                                messenger.showSnackBar(SnackBar(content: Text('Open failed: $e')));
-                              }
-                            },
-                          ),
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.meeting_room_outlined, size: 16),
-                            label: const Text('Close'),
-                            onPressed: () async {
-                              final messenger = ScaffoldMessenger.of(context);
-                              try {
-                                await fleet.api?.commandDevice(id, 'close');
-                                messenger.showSnackBar(SnackBar(content: Text('Closed $name door')));
-                              } catch (e) {
-                                messenger.showSnackBar(SnackBar(content: Text('Close failed: $e')));
-                              }
-                            },
-                          ),
-                        ],
+                    Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.blueGrey.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
                       ),
+                      child: Text(type.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: Colors.blue.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(transport.toUpperCase(), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                ),
+                subtitle: endpoint.isNotEmpty
+                    ? Text(endpoint, style: TextStyle(fontSize: 11, color: Colors.grey.shade600))
+                    : const Text('RMF internal / simulated', style: TextStyle(fontSize: 11)),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      tooltip: 'Configure hardware',
+                      onPressed: () => _showLinkDeviceDialog(context, fleet, existing: dev),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                      tooltip: 'Delete',
+                      onPressed: () async {
+                        await fleet.api?.deleteDevice(id);
+                        await _loadDevices();
+                      },
                     ),
                   ],
                 ),
@@ -964,22 +913,31 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
     );
   }
 
-  Future<void> _showLinkLiftDialog(
+  Future<void> _showLinkDeviceDialog(
     BuildContext context,
     FleetProvider fleet, {
+    String defaultType = 'lift',
     Map<String, dynamic>? existing,
   }) async {
     final cfg = existing?['config'] is Map
         ? Map<String, dynamic>.from(existing!['config'] as Map)
         : <String, dynamic>{};
-    final nameCtrl = TextEditingController(text: existing?['name']?.toString() ?? 'lift_1');
+    String deviceType = existing?['type']?.toString() ?? defaultType;
+    final isLift = deviceType == 'lift';
+    final nameCtrl = TextEditingController(
+      text: existing?['name']?.toString() ?? (isLift ? 'lift_E1' : 'door_1'),
+    );
     final endpointCtrl = TextEditingController(text: cfg['endpointUrl']?.toString() ?? '');
     final openPathCtrl = TextEditingController(text: cfg['openPath']?.toString() ?? '/open');
     final closePathCtrl = TextEditingController(text: cfg['closePath']?.toString() ?? '/close');
     final authCtrl = TextEditingController(text: cfg['authHeader']?.toString() ?? '');
     final brokerCtrl = TextEditingController(text: cfg['brokerUrl']?.toString() ?? 'mqtt://localhost:1883');
-    final topicCmdCtrl = TextEditingController(text: cfg['topicCmd']?.toString() ?? 'lifts/lift_1/cmd');
-    final topicStateCtrl = TextEditingController(text: cfg['topicState']?.toString() ?? 'lifts/lift_1/state');
+    final topicCmdCtrl = TextEditingController(
+      text: cfg['topicCmd']?.toString() ?? (isLift ? 'lifts/lift_E1/cmd' : 'doors/door_1/cmd'),
+    );
+    final topicStateCtrl = TextEditingController(
+      text: cfg['topicState']?.toString() ?? (isLift ? 'lifts/lift_E1/state' : 'doors/door_1/state'),
+    );
     String transport = (cfg['transport']?.toString().isNotEmpty == true)
         ? cfg['transport'].toString()
         : 'rmf-only';
@@ -988,16 +946,34 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: Text(existing == null ? 'Add / Link Physical Lift' : 'Configure ${existing['name']}'),
+          title: Text(existing == null
+              ? 'Add / Link Physical ${deviceType == 'lift' ? 'Lift' : 'Door'}'
+              : 'Configure ${existing['name']}'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (existing == null) ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: deviceType,
+                    decoration: const InputDecoration(labelText: 'Device Type'),
+                    items: const [
+                      DropdownMenuItem(value: 'lift', child: Text('Lift / Elevator')),
+                      DropdownMenuItem(value: 'door', child: Text('Automated Door')),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setDlg(() => deviceType = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 TextField(
                   controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Lift Name (must match RMF site lift name)',
-                    hintText: 'e.g. lift_1',
+                  decoration: InputDecoration(
+                    labelText: deviceType == 'lift'
+                        ? 'Lift Name (must match RMF site lift name)'
+                        : 'Door Name (must match RMF site door name)',
+                    hintText: deviceType == 'lift' ? 'e.g. lift_E1' : 'e.g. door_1',
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -1006,8 +982,8 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                   decoration: const InputDecoration(labelText: 'Hardware Transport'),
                   items: const [
                     DropdownMenuItem(value: 'rmf-only', child: Text('RMF Only (Simulated / Internal)')),
-                    DropdownMenuItem(value: 'http', child: Text('Physical Lift via HTTP REST')),
-                    DropdownMenuItem(value: 'mqtt', child: Text('Physical Lift via MQTT')),
+                    DropdownMenuItem(value: 'http', child: Text('Physical Hardware via HTTP REST')),
+                    DropdownMenuItem(value: 'mqtt', child: Text('Physical Hardware via MQTT')),
                   ],
                   onChanged: (v) {
                     if (v != null) setDlg(() => transport = v);
@@ -1041,14 +1017,15 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               onPressed: () async {
-                final liftName = nameCtrl.text.trim();
-                if (liftName.isEmpty) return;
+                final devName = nameCtrl.text.trim();
+                if (devName.isEmpty) return;
                 Navigator.pop(ctx);
                 await fleet.api?.linkDeviceHardware(
-                  name: liftName,
-                  type: 'lift',
+                  name: devName,
+                  type: deviceType,
                   transport: transport,
-                  liftName: liftName,
+                  liftName: deviceType == 'lift' ? devName : null,
+                  doorName: deviceType == 'door' ? devName : null,
                   endpointUrl: endpointCtrl.text.trim(),
                   openPath: openPathCtrl.text.trim(),
                   closePath: closePathCtrl.text.trim(),
@@ -1059,7 +1036,7 @@ class _FleetSettingsScreenState extends State<FleetSettingsScreen> {
                 );
                 await _loadDevices();
               },
-              child: const Text('Save Lift'),
+              child: const Text('Save'),
             ),
           ],
         ),
