@@ -732,12 +732,18 @@ class _TeleopScreenState extends State<TeleopScreen> {
             for (final w in rawWaypoints) {
               final id = w['id'] as String? ?? '';
               final name = w['name'] as String? ?? (id.isNotEmpty ? id : 'wp');
-              final isCharger = w['is_charger'] == true ||
-                  w['isCharger'] == true ||
-                  name.toLowerCase().contains('dock');
-              final isParking = w['is_parking'] == true ||
-                  w['isParking'] == true ||
-                  name.toLowerCase().contains('park');
+              final lower = name.toLowerCase();
+              final isStandoffName = lower.contains('standoff');
+              final hasExplicitCharger =
+                  w.containsKey('is_charger') || w.containsKey('isCharger');
+              final isCharger = !isStandoffName &&
+                  (hasExplicitCharger
+                      ? (w['is_charger'] == true || w['isCharger'] == true)
+                      : (lower.contains('dock') || lower.contains('charge')));
+              final isParking = !isStandoffName &&
+                  (w['is_parking'] == true ||
+                      w['isParking'] == true ||
+                      lower.contains('park'));
               final isHolding = w['is_holding_point'] == true ||
                   w['isHoldingPoint'] == true;
 

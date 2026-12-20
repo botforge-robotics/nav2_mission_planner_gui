@@ -343,12 +343,20 @@ class _MapViewScreenState extends State<MapViewScreen> {
     final rawWaypoints = LocationsController.instance.value ?? [];
     final waypoints = rawWaypoints.map((loc) {
       final name = (loc['name'] as String?) ?? '';
+      final lower = name.toLowerCase();
+      final isStandoffName = lower.contains('standoff');
+      final isCharger = !isStandoffName &&
+          (loc['isCharger'] == true ||
+              lower.contains('dock') ||
+              lower.contains('charge'));
+      final isParking = !isStandoffName &&
+          (loc['isParking'] == true || lower.contains('park'));
       return {
         'name': name,
         'x': (loc['x'] as num?)?.toDouble() ?? 0.0,
         'y': (loc['y'] as num?)?.toDouble() ?? 0.0,
-        'isCharger': name.toLowerCase().contains('dock') || name.toLowerCase().contains('charge'),
-        'isParking': name.toLowerCase().contains('dock') || name.toLowerCase().contains('park'),
+        'isCharger': isCharger,
+        'isParking': isParking,
       };
     }).toList();
 

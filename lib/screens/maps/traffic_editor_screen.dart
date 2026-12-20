@@ -101,8 +101,14 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
         final name = (loc['name'] as String?) ?? '';
         final x = (loc['x'] as num?)?.toDouble() ?? 0.0;
         final y = (loc['y'] as num?)?.toDouble() ?? 0.0;
-        final isCharger = name.toLowerCase().contains('dock') || name.toLowerCase().contains('charge');
-        final isParking = name.toLowerCase().contains('park') || isCharger;
+        final lower = name.toLowerCase();
+        final isStandoffName = lower.contains('standoff');
+        final isCharger = !isStandoffName &&
+            (loc['isCharger'] == true ||
+                lower.contains('dock') ||
+                lower.contains('charge'));
+        final isParking = !isStandoffName &&
+            (loc['isParking'] == true || lower.contains('park') || isCharger);
         vertices.add(EditorVertex(
           id: 'v_${name.replaceAll(' ', '_')}_${vertices.length}',
           x: x,

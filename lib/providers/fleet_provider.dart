@@ -312,15 +312,18 @@ class FleetProvider extends ChangeNotifier {
         for (final wp in waypoints) {
           final name = wp['name'] as String? ?? 'wp';
           final id = wp['id'] as String? ?? 'wp_${levelName}_$name';
-          final isDock = name.toLowerCase().contains('dock') || name.toLowerCase().contains('charger');
+          final lower = name.toLowerCase();
+          final isStandoffName = lower.contains('standoff');
+          final isDock = !isStandoffName &&
+              (lower.contains('dock') || lower.contains('charger'));
           newLevelWaypoints.add({
             'id': id,
             'name': name,
             'levelName': levelName,
             'x': (wp['x'] as num?)?.toDouble() ?? 0.0,
             'y': (wp['y'] as num?)?.toDouble() ?? 0.0,
-            'isCharger': wp['isCharger'] == true || isDock,
-            'isParking': wp['isParking'] == true || isDock,
+            'isCharger': !isStandoffName && (wp['isCharger'] == true || isDock),
+            'isParking': !isStandoffName && (wp['isParking'] == true || isDock),
           });
         }
       }

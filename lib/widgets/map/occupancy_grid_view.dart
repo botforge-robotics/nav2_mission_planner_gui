@@ -2821,10 +2821,14 @@ class _OccupancyGridPainter extends CustomPainter {
           (type == 'dock' || name == 'Charging Dock' || name == 'Dock Standoff')) {
         continue;
       }
-      final isCharger = loc['isCharger'] == true || type == 'charger';
-      final isParking = loc['isParking'] == true || type == 'parking';
+      final lowerName = name.toLowerCase();
+      final isStandoff = type == 'standoff' ||
+          name.endsWith('_standoff') ||
+          (lowerName.contains('standoff') && lowerName.contains('dock')) ||
+          name == 'Dock Standoff';
+      final isCharger = !isStandoff && (loc['isCharger'] == true || type == 'charger');
+      final isParking = !isStandoff && (loc['isParking'] == true || type == 'parking');
       final isHolding = loc['isHolding'] == true || type == 'holding';
-      final isStandoff = type == 'standoff' || name.endsWith('_standoff');
 
       // Do NOT show structural wall or door vertices as waypoints on the 2D map cockpit view
       final isStructural = name.startsWith('wall_v_') ||
@@ -2985,19 +2989,66 @@ class _OccupancyGridPainter extends CustomPainter {
     }
 
     // In Fleet Mode (or whenever locations list defines charger docks), render a
-    // Dock Zone + Dock + Standoff for every charger on the active floor.
-    final chargerLocs = locations.where((loc) {
+    // Dock Zone + Dock + Standoff for every unique charger on the active floor.
+    final rawChargerLocs = locations.where((loc) {
       final t = (loc['type'] as String? ?? '').toLowerCase();
+      final n = (loc['name'] as String? ?? '').toLowerCase();
+      if (t == 'standoff' || n.contains('standoff')) return false;
       return loc['isCharger'] == true || t == 'charger';
     }).toList();
+
+    final chargerLocs = <Map<String, dynamic>>[];
+    for (final loc in rawChargerLocs) {
+      final lx = (loc['x'] as num?)?.toDouble();
+      final ly = (loc['y'] as num?)?.toDouble();
+      if (lx == null || ly == null) continue;
+      final duplicate = chargerLocs.any((existing) {
+        final ex = (existing['x'] as num).toDouble();
+        final ey = (existing['y'] as num).toDouble();
+        final dx = ex - lx;
+        final dy = ey - ly;
+        return (dx * dx + dy * dy) < (0.15 * 0.15);
+      });
+      if (!duplicate) chargerLocs.add(loc);
+    }
 
     if (chargerLocs.isNotEmpty) {
       for (final loc in chargerLocs) {
         final lx = (loc['x'] as num?)?.toDouble();
         final ly = (loc['y'] as num?)?.toDouble();
         if (lx == null || ly == null) continue;
-        final sx = (loc['standoffX'] as num?)?.toDouble();
-        final sy = (loc['standoffY'] as num?)?.toDouble();
+        final name = (loc['name'] as String? ?? '').trim();
+        var sx = (loc['standoffX'] as num?)?.toDouble();
+        var sy = (loc['standoffY'] as num?)?.toDouble();
+        if (sx == null || sy == null) {
+          // Try matching "<name>_standoff" or nearest dock standoff within 1.5m.
+          final expectedSo = '${name.toLowerCase()}_standoff';
+          double bestD2 = 1.5 * 1.5;
+          for (final other in locations) {
+            final oname = (other['name'] as String? ?? '').trim().toLowerCase();
+            final otype = (other['type'] as String? ?? '').toLowerCase();
+            final isSo = otype == 'standoff' ||
+                oname.endsWith('_standoff') ||
+                (oname.contains('standoff') && oname.contains('dock'));
+            if (!isSo) continue;
+            final ox = (other['x'] as num?)?.toDouble();
+            final oy = (other['y'] as num?)?.toDouble();
+            if (ox == null || oy == null) continue;
+            if (name.isNotEmpty && oname == expectedSo) {
+              sx = ox;
+              sy = oy;
+              break;
+            }
+            final dx = ox - lx;
+            final dy = oy - ly;
+            final d2 = dx * dx + dy * dy;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              sx = ox;
+              sy = oy;
+            }
+          }
+        }
         final yaw = (loc['theta'] as num?)?.toDouble() ?? 0.0;
         final standoffPt = (sx != null && sy != null)
             ? (x: sx, y: sy)

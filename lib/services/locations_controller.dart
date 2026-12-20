@@ -59,13 +59,17 @@ class LocationsController extends ValueNotifier<List<Map<String, dynamic>>?> {
         }
         final name = (w['name'] ?? '').toString();
         final lower = name.toLowerCase();
-        final isCharger = w['is_charger'] == true ||
-            w['isCharger'] == true ||
-            lower.contains('dock') ||
-            lower.contains('charge');
-        final isParking = w['is_parking'] == true ||
-            w['isParking'] == true ||
-            w['is_parking_spot'] == true;
+        final isStandoffName = lower.contains('standoff');
+        final hasExplicitCharger =
+            w.containsKey('is_charger') || w.containsKey('isCharger');
+        final isCharger = !isStandoffName &&
+            (hasExplicitCharger
+                ? (w['is_charger'] == true || w['isCharger'] == true)
+                : (lower.contains('dock') || lower.contains('charge')));
+        final isParking = !isStandoffName &&
+            (w['is_parking'] == true ||
+                w['isParking'] == true ||
+                w['is_parking_spot'] == true);
         final isHolding = w['is_holding_point'] == true ||
             w['isHolding'] == true;
         parsed.add({
