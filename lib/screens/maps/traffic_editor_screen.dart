@@ -1630,6 +1630,7 @@ class _VertexPropertiesCardState extends State<_VertexPropertiesCard> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _xCtrl;
   late final TextEditingController _yCtrl;
+  late final TextEditingController _yawDegCtrl;
   late final TextEditingController _dockCtrl;
 
   @override
@@ -1638,6 +1639,11 @@ class _VertexPropertiesCardState extends State<_VertexPropertiesCard> {
     _nameCtrl = TextEditingController(text: widget.vertex.name);
     _xCtrl = TextEditingController(text: widget.vertex.x.toStringAsFixed(3));
     _yCtrl = TextEditingController(text: widget.vertex.y.toStringAsFixed(3));
+    _yawDegCtrl = TextEditingController(
+      text: widget.vertex.yaw != null
+          ? (widget.vertex.yaw! * 180.0 / pi).toStringAsFixed(0)
+          : '',
+    );
     _dockCtrl = TextEditingController(text: widget.vertex.dockName ?? 'charger_1');
   }
 
@@ -1648,6 +1654,9 @@ class _VertexPropertiesCardState extends State<_VertexPropertiesCard> {
       _nameCtrl.text = widget.vertex.name;
       _xCtrl.text = widget.vertex.x.toStringAsFixed(3);
       _yCtrl.text = widget.vertex.y.toStringAsFixed(3);
+      _yawDegCtrl.text = widget.vertex.yaw != null
+          ? (widget.vertex.yaw! * 180.0 / pi).toStringAsFixed(0)
+          : '';
       _dockCtrl.text = widget.vertex.dockName ?? 'charger_1';
     }
   }
@@ -1657,6 +1666,7 @@ class _VertexPropertiesCardState extends State<_VertexPropertiesCard> {
     _nameCtrl.dispose();
     _xCtrl.dispose();
     _yCtrl.dispose();
+    _yawDegCtrl.dispose();
     _dockCtrl.dispose();
     super.dispose();
   }
@@ -1715,6 +1725,60 @@ class _VertexPropertiesCardState extends State<_VertexPropertiesCard> {
             widget.vertex.name = val.trim();
             widget.onChanged();
           },
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        TextField(
+          decoration: const InputDecoration(
+            labelText: 'Goal Orientation (deg, blank = auto)',
+            hintText: 'e.g. 0, 90, 180, -90',
+            isDense: true,
+          ),
+          controller: _yawDegCtrl,
+          keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+          onChanged: (val) {
+            final trimmed = val.trim();
+            if (trimmed.isEmpty) {
+              widget.vertex.yaw = null;
+            } else {
+              final deg = double.tryParse(trimmed);
+              if (deg != null) {
+                widget.vertex.yaw = deg * pi / 180.0;
+              }
+            }
+            widget.onChanged();
+          },
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final opt in <({String label, double? deg})>[
+              (label: 'Auto', deg: null),
+              (label: '0°', deg: 0.0),
+              (label: '90°', deg: 90.0),
+              (label: '180°', deg: 180.0),
+              (label: '-90°', deg: -90.0),
+            ])
+              ChoiceChip(
+                label: Text(opt.label, style: const TextStyle(fontSize: 10)),
+                visualDensity: VisualDensity.compact,
+                selected: opt.deg == null
+                    ? widget.vertex.yaw == null
+                    : (widget.vertex.yaw != null &&
+                        ((widget.vertex.yaw! * 180.0 / pi) - opt.deg!).abs() < 1.0),
+                onSelected: (_) {
+                  if (opt.deg == null) {
+                    widget.vertex.yaw = null;
+                    _yawDegCtrl.text = '';
+                  } else {
+                    widget.vertex.yaw = opt.deg! * pi / 180.0;
+                    _yawDegCtrl.text = opt.deg!.toStringAsFixed(0);
+                  }
+                  widget.onChanged();
+                },
+              ),
+          ],
         ),
         const SizedBox(height: AppSpacing.sm),
         Row(
@@ -2761,6 +2825,19 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
       canvas.drawCircle(p, 6.0, Paint()..color = const Color(0xFF0F172A));
       canvas.drawCircle(p, 5.0, Paint()..color = vColor);
       canvas.drawCircle(p, 2.0, Paint()..color = Colors.white);
+
+      if (v.yaw != null) {
+        final tip = Offset(p.dx + 16.0 * cos(v.yaw!), p.dy - 16.0 * sin(v.yaw!));
+        canvas.drawLine(
+          p,
+          tip,
+          Paint()
+            ..color = const Color(0xFF38BDF8)
+            ..strokeWidth = 2.0
+            ..strokeCap = StrokeCap.round,
+        );
+        canvas.drawCircle(tip, 2.5, Paint()..color = const Color(0xFF38BDF8));
+      }
 
       // Render Clean Badge & Name Pill
       if (showVertexLabels) {

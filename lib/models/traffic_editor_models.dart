@@ -55,6 +55,7 @@ class EditorVertex {
   double? standoffAngle;
   double? standoffX;
   double? standoffY;
+  double? yaw;
 
   EditorVertex({
     required this.id,
@@ -70,6 +71,7 @@ class EditorVertex {
     this.standoffAngle,
     this.standoffX,
     this.standoffY,
+    this.yaw,
   });
 
   Map<String, dynamic> toJson() => {
@@ -85,6 +87,7 @@ class EditorVertex {
         if (standoffAngle != null) 'standoff_angle': standoffAngle,
         if (standoffX != null) 'standoff_x': standoffX,
         if (standoffY != null) 'standoff_y': standoffY,
+        if (yaw != null) 'yaw': yaw,
       };
 
   factory EditorVertex.fromJson(Map<String, dynamic> json) => EditorVertex(
@@ -100,6 +103,7 @@ class EditorVertex {
         standoffAngle: (json['standoff_angle'] as num?)?.toDouble(),
         standoffX: (json['standoff_x'] as num?)?.toDouble(),
         standoffY: (json['standoff_y'] as num?)?.toDouble(),
+        yaw: (json['yaw'] as num?)?.toDouble(),
       );
 
   EditorVertex clone() => EditorVertex(
@@ -116,6 +120,7 @@ class EditorVertex {
         standoffAngle: standoffAngle,
         standoffX: standoffX,
         standoffY: standoffY,
+        yaw: yaw,
       );
 }
 
