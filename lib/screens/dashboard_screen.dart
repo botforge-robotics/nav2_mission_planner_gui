@@ -384,7 +384,7 @@ class _DashboardContentState extends State<_DashboardContent> {
                     sdkMode: sdkState.mode,
                     robotIp: robotIp,
                     height: 440,
-                    interactive: false,
+                    interactive: true,
                   ),
                 ],
               ),
@@ -457,7 +457,8 @@ class _DashboardContentState extends State<_DashboardContent> {
                 ros2: widget.ros2,
                 mapName: sdkState.mapName,
                 sdkMode: sdkState.mode,
-                robotIp: robotIp),
+                robotIp: robotIp,
+                interactive: true),
           ),
           const SizedBox(height: AppSpacing.lg),
           FadeSlideIn(
@@ -1749,7 +1750,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
   nav_msgs.OccupancyGrid? _fleetGrid;
   String? _loadedFleetLevelId;
   bool _gridLoaded = false;
-  bool _enableInteractions = false;
+  bool _enableInteractions = true;
 
   Future<void> _syncFleetGrid(FleetProvider fleet) async {
     if (!fleet.isFleetMode) return;
