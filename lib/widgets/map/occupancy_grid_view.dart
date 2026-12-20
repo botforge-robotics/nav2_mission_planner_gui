@@ -4551,11 +4551,34 @@ class _OccupancyGridPainter extends CustomPainter {
     });
   }
 
+  static bool _fleetRobotsChanged(
+      List<FleetRobotInfo>? a, List<FleetRobotInfo>? b) {
+    if (identical(a, b)) return false;
+    if (a == null || b == null) return true;
+    if (a.length != b.length) return true;
+    for (int i = 0; i < a.length; i++) {
+      final ra = a[i];
+      final rb = b[i];
+      if (ra.id != rb.id ||
+          ra.x != rb.x ||
+          ra.y != rb.y ||
+          ra.yaw != rb.yaw ||
+          ra.status != rb.status ||
+          ra.batteryPercent != rb.batteryPercent ||
+          ra.isCharging != rb.isCharging) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @override
   bool shouldRepaint(covariant _OccupancyGridPainter oldDelegate) =>
       oldDelegate.image != image ||
       oldDelegate.canvasRotationRad != canvasRotationRad ||
       oldDelegate.pose != pose ||
+      oldDelegate.selectedFleetRobotId != selectedFleetRobotId ||
+      _fleetRobotsChanged(oldDelegate.fleetRobots, fleetRobots) ||
       oldDelegate.dockPose != dockPose ||
       oldDelegate.standoffPose != standoffPose ||
       oldDelegate.path != path ||

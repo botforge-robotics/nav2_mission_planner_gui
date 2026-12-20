@@ -216,16 +216,66 @@ class FleetProvider extends ChangeNotifier {
     _pollTimer = null;
   }
 
+  List<Map<String, dynamic>> _mergeMissionsAndRmfTasks(
+    List<Map<String, dynamic>> missions,
+    List<Map<String, dynamic>> rmfTasks,
+    List<FleetRobotInfo> robots,
+  ) {
+    final robotIdByName = {for (final r in robots) r.name: r.id};
+    final merged = <Map<String, dynamic>>[...missions];
+    final seenIds = missions.map((m) => m['id']?.toString()).toSet();
+
+    for (final t in rmfTasks) {
+      final booking = t['booking'] is Map ? t['booking'] as Map : const {};
+      final id = (booking['id'] ?? t['id'])?.toString() ?? '';
+      if (id.isEmpty || seenIds.contains(id)) continue;
+      seenIds.add(id);
+
+      final category = (t['category'] ?? 'RMF Task').toString();
+      final detail = t['detail'];
+      String label = category;
+      if (detail is Map) {
+        final places = detail['places'];
+        if (places is List && places.isNotEmpty) {
+          label = '$category: ${places.join(' → ')}';
+        } else if (detail['place'] != null) {
+          label = '$category: ${detail['place']}';
+        }
+      }
+      final assigned = t['assigned_to'] is Map ? t['assigned_to'] as Map : null;
+      final robotName = assigned?['name']?.toString();
+      final status = (t['status'] ?? 'queued').toString();
+
+      merged.add({
+        'id': id,
+        'type': label,
+        'name': label,
+        'workflowId': label,
+        'status': status,
+        'state': status,
+        if (robotName != null) 'robot': robotName,
+        if (robotName != null) 'robotId': robotIdByName[robotName] ?? robotName,
+        'source': 'rmf',
+      });
+    }
+    return merged;
+  }
+
   Future<void> refreshRobotsOnly() async {
     final api = _api;
     if (api == null || !_isFleetMode) return;
     try {
       final results = await Future.wait([
         api.getRobots(),
-        api.getActiveMissions(),
+        api.getActiveMissions().catchError((_) => <Map<String, dynamic>>[]),
+        api.getRmfTasks().catchError((_) => <Map<String, dynamic>>[]),
       ]);
       _robots = results[0] as List<FleetRobotInfo>;
-      _activeMissions = results[1] as List<Map<String, dynamic>>;
+      _activeMissions = _mergeMissionsAndRmfTasks(
+        results[1] as List<Map<String, dynamic>>,
+        results[2] as List<Map<String, dynamic>>,
+        _robots,
+      );
       _error = null;
       notifyListeners();
     } catch (e) {
@@ -245,13 +295,18 @@ class FleetProvider extends ChangeNotifier {
         api.getRobots(),
         api.getLevels(),
         api.getFleets(),
-        api.getActiveMissions(),
+        api.getActiveMissions().catchError((_) => <Map<String, dynamic>>[]),
+        api.getRmfTasks().catchError((_) => <Map<String, dynamic>>[]),
       ]);
 
       _robots = results[0] as List<FleetRobotInfo>;
       _levels = results[1] as List<FleetLevelInfo>;
       _fleets = results[2] as List<FleetInfo>;
-      _activeMissions = results[3] as List<Map<String, dynamic>>;
+      _activeMissions = _mergeMissionsAndRmfTasks(
+        results[3] as List<Map<String, dynamic>>,
+        results[4] as List<Map<String, dynamic>>,
+        _robots,
+      );
 
       if (_selectedLevelId == null && _levels.isNotEmpty) {
         _selectedLevelId = _levels.first.id;

@@ -513,6 +513,14 @@ class FleetApiService {
     });
   }
 
+  Future<List<Map<String, dynamic>>> getRmfTasks({int limit = 30}) async {
+    final res = await _get('/rmf/tasks', query: {'limit': '$limit'});
+    if (res is List) {
+      return res.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    }
+    return [];
+  }
+
   // --- Robot Heartbeat / Telemetry Sync ---
   Future<void> sendHeartbeat({
     required String robotId,
