@@ -271,6 +271,19 @@ class FleetApiService {
     return [];
   }
 
+  Future<FleetLevelInfo> createLevel({
+    required String name,
+    double elevation = 0.0,
+    String? buildingId,
+  }) async {
+    final res = await _post('/api/v1/levels', body: {
+      'name': name,
+      'elevation': elevation,
+      if (buildingId != null && buildingId.isNotEmpty) 'buildingId': buildingId,
+    });
+    return FleetLevelInfo.fromJson(res as Map<String, dynamic>);
+  }
+
   Future<List<Map<String, dynamic>>> getLevelWaypoints(String levelId, {bool parkingOnly = false}) async {
     final res = await _get('/api/v1/levels/$levelId/waypoints', query: {
       'parking': parkingOnly ? '1' : '0',

@@ -171,66 +171,168 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
         context: context,
         barrierDismissible: false,
         builder: (ctx) => StatefulBuilder(
-          builder: (ctx, setDlgState) => AlertDialog(
-            title: const Text('Select Robot & Floor to Map'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: pickedRobotId,
-                  decoration: const InputDecoration(
-                    labelText: 'Robot',
-                    prefixIcon: Icon(Icons.smart_toy_rounded),
-                  ),
-                  items: fleet.robots.map((r) {
-                    return DropdownMenuItem<String>(
-                      value: r.id,
-                      child: Text('${r.name} (${r.levelName ?? "L1"})'),
-                    );
-                  }).toList(),
-                  onChanged: (v) {
-                    if (v != null) setDlgState(() => pickedRobotId = v);
-                  },
-                ),
-                const SizedBox(height: 12),
-                if (fleet.levels.isNotEmpty)
+          builder: (ctx, setDlgState) {
+            final currentLevels = ctx.watch<FleetProvider>().levels;
+            return AlertDialog(
+              title: const Text('Select Robot & Floor to Map'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   DropdownButtonFormField<String>(
-                    initialValue: pickedLevel,
+                    initialValue: pickedRobotId,
                     decoration: const InputDecoration(
-                      labelText: 'Target Floor',
-                      prefixIcon: Icon(Icons.layers_rounded),
+                      labelText: 'Robot',
+                      prefixIcon: Icon(Icons.smart_toy_rounded),
                     ),
-                    items: fleet.levels.map((l) {
+                    items: fleet.robots.map((r) {
                       return DropdownMenuItem<String>(
-                        value: l.name,
-                        child: Text(l.elevation == 0
-                            ? '${l.name} (Ground Floor)'
-                            : '${l.name} (${l.elevation.toStringAsFixed(0)}m)'),
+                        value: r.id,
+                        child: Text('${r.name} (${r.levelName ?? "L1"})'),
                       );
                     }).toList(),
                     onChanged: (v) {
-                      setDlgState(() {
-                        pickedLevel = v;
-                        final lvl = fleet.levels.where((l) => l.name == v).firstOrNull;
-                        pickedLevelId = lvl?.id;
-                      });
+                      if (v != null) setDlgState(() => pickedRobotId = v);
                     },
                   ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('lvl_${currentLevels.length}_$pickedLevel'),
+                          initialValue: currentLevels.any((l) => l.name == pickedLevel)
+                              ? pickedLevel
+                              : (currentLevels.isNotEmpty ? currentLevels.first.name : null),
+                          decoration: const InputDecoration(
+                            labelText: 'Target Floor',
+                            prefixIcon: Icon(Icons.layers_rounded),
+                          ),
+                          items: currentLevels.map((l) {
+                            return DropdownMenuItem<String>(
+                              value: l.name,
+                              child: Text(l.elevation == 0
+                                  ? '${l.name} (Ground Floor)'
+                                  : '${l.name} (${l.elevation.toStringAsFixed(1)}m)'),
+                            );
+                          }).toList(),
+                          onChanged: (v) {
+                            setDlgState(() {
+                              pickedLevel = v;
+                              final lvl = currentLevels.where((l) => l.name == v).firstOrNull;
+                              pickedLevelId = lvl?.id;
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final nameCtrl = TextEditingController();
+                          final elevCtrl = TextEditingController(text: '8.0');
+                          String? addErr;
+                          bool saving = false;
+                          final created = await showDialog<bool>(
+                            context: ctx,
+                            builder: (addCtx) => StatefulBuilder(
+                              builder: (addCtx, setAddState) => AlertDialog(
+                                title: const Text('Add New Floor / Level'),
+                                content: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextField(
+                                      controller: nameCtrl,
+                                      autofocus: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Level Name',
+                                        hintText: 'e.g. L3, B1, L5, Mezzanine',
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    TextField(
+                                      controller: elevCtrl,
+                                      keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+                                      decoration: const InputDecoration(
+                                        labelText: 'Elevation (meters)',
+                                        hintText: 'e.g. 8.0 or -4.0',
+                                      ),
+                                    ),
+                                    if (addErr != null) ...[
+                                      const SizedBox(height: 8),
+                                      Text(addErr!, style: const TextStyle(color: AppColors.danger, fontSize: 12)),
+                                    ],
+                                  ],
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: saving ? null : () => Navigator.pop(addCtx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: saving
+                                        ? null
+                                        : () async {
+                                            final lvlName = nameCtrl.text.trim();
+                                            final elev = double.tryParse(elevCtrl.text.trim()) ?? 0.0;
+                                            if (lvlName.isEmpty) {
+                                              setAddState(() => addErr = 'Enter a level name');
+                                              return;
+                                            }
+                                            setAddState(() {
+                                              saving = true;
+                                              addErr = null;
+                                            });
+                                            try {
+                                              final buildingId = currentLevels.isNotEmpty
+                                                  ? currentLevels.first.buildingId
+                                                  : null;
+                                              final createdLvl = await fleet.api!.createLevel(
+                                                name: lvlName,
+                                                elevation: elev,
+                                                buildingId: buildingId,
+                                              );
+                                              await fleet.refreshFleet();
+                                              pickedLevel = createdLvl.name;
+                                              pickedLevelId = createdLvl.id;
+                                              if (addCtx.mounted) Navigator.pop(addCtx, true);
+                                            } catch (e) {
+                                              setAddState(() {
+                                                saving = false;
+                                                addErr = '$e';
+                                              });
+                                            }
+                                          },
+                                    child: Text(saving ? 'Adding…' : 'Create Level'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                          if (created == true && ctx.mounted) {
+                            setDlgState(() {});
+                          }
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: const Text('New'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  icon: const Icon(Icons.map_rounded),
+                  label: const Text('Start Mapping'),
+                ),
               ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton.icon(
-                onPressed: () => Navigator.pop(ctx, true),
-                icon: const Icon(Icons.map_rounded),
-                label: const Text('Start Mapping'),
-              ),
-            ],
-          ),
+            );
+          },
         ),
       );
 
@@ -777,9 +879,21 @@ class _CreateMapScreenState extends State<CreateMapScreen> {
   Future<void> _finish() async {
     final result = await showDialog<_SaveMapResult>(
       context: context,
-      builder: (dialogContext) => _NameMapDialog(),
+      builder: (dialogContext) => _NameMapDialog(
+        initialLevelId: _selectedFleetLevelId,
+        initialMapName: _selectedFleetLevelName,
+      ),
     );
     if (result == null || result.name.isEmpty || !mounted) return;
+    if (result.levelId != null && result.levelId!.isNotEmpty) {
+      _selectedFleetLevelId = result.levelId;
+      final lvl = context
+          .read<FleetProvider>()
+          .levels
+          .where((l) => l.id == result.levelId)
+          .firstOrNull;
+      if (lvl != null) _selectedFleetLevelName = lvl.name;
+    }
     await _save(result.name, overwrite: false);
   }
 
@@ -1684,6 +1798,11 @@ class _SaveMapResult {
 }
 
 class _NameMapDialog extends StatefulWidget {
+  const _NameMapDialog({this.initialLevelId, this.initialMapName});
+
+  final String? initialLevelId;
+  final String? initialMapName;
+
   @override
   State<_NameMapDialog> createState() => _NameMapDialogState();
 }
@@ -1692,6 +1811,15 @@ class _NameMapDialogState extends State<_NameMapDialog> {
   final _controller = TextEditingController();
   bool _publishToFleet = true;
   String? _selectedLevelId;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedLevelId = widget.initialLevelId;
+    if (widget.initialMapName != null && widget.initialMapName!.isNotEmpty) {
+      _controller.text = widget.initialMapName!;
+    }
+  }
 
   @override
   void dispose() {
