@@ -2184,6 +2184,18 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             draftMarkerColor: widget.draftMarkerColor,
             showLabels: widget.showLabels ??
                 MapLayersController.instance.value.contains(MapLayer.labels),
+            showLocationLabels: widget.showLabels ??
+                (MapLayersController.instance.value.contains(MapLayer.labels) &&
+                    MapLayersController.instance.value
+                        .contains(MapLayer.locationLabels)),
+            showDockZoneLabels: widget.showLabels ??
+                (MapLayersController.instance.value.contains(MapLayer.labels) &&
+                    MapLayersController.instance.value
+                        .contains(MapLayer.dockZoneLabels)),
+            showRobotLabels: widget.showLabels ??
+                (MapLayersController.instance.value.contains(MapLayer.labels) &&
+                    MapLayersController.instance.value
+                        .contains(MapLayer.robotLabels)),
             robotRadius: widget.robotRadius,
             canvasRotationRad: -(widget.isMapping
                     ? (widget.slamAnchorYawRad ?? 0.0)
@@ -2736,6 +2748,9 @@ class _OccupancyGridPainter extends CustomPainter {
     this.selectedRoadEdgeId,
     this.draftMarkerColor,
     this.showLabels = true,
+    this.showLocationLabels = true,
+    this.showDockZoneLabels = true,
+    this.showRobotLabels = true,
     this.robotRadius = GoalPoseValidator.robotRadiusMeters,
     this.canvasRotationRad = 0.0,
   });
@@ -2792,6 +2807,9 @@ class _OccupancyGridPainter extends CustomPainter {
   final int? selectedRoadEdgeId;
   final Color? draftMarkerColor;
   final bool showLabels;
+  final bool showLocationLabels;
+  final bool showDockZoneLabels;
+  final bool showRobotLabels;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2905,7 +2923,7 @@ class _OccupancyGridPainter extends CustomPainter {
       if (!isCharger) {
         _drawPin(canvas, center, pinColor, pinIcon, sizeScale: markerScale);
       }
-      if (showLabels && displayLabel.isNotEmpty) {
+      if (showLocationLabels && displayLabel.isNotEmpty) {
         _drawPinLabel(canvas, center, displayLabel, sizeScale: markerScale);
       }
     }
@@ -2949,7 +2967,7 @@ class _OccupancyGridPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6 * markerScale,
         );
-        if (showLabels) {
+        if (showDockZoneLabels) {
           final labelCenter = relToPx(0.125, 0.0);
           final tp = TextPainter(
             text: TextSpan(
@@ -3120,7 +3138,7 @@ class _OccupancyGridPainter extends CustomPainter {
         );
 
         // Draw robot name label with battery percentage above marker
-        if (showLabels) {
+        if (showRobotLabels) {
           final label = robot.batteryPercent != null
               ? '${robot.name} (${robot.batteryPercent!.toInt()}%)'
               : robot.name;
@@ -3805,7 +3823,7 @@ class _OccupancyGridPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6 * markerScale,
         );
-        if (showLabels) {
+        if (showDockZoneLabels) {
           final labelCenter = relToPx(0.125, 0.0);
           final tp = TextPainter(
             text: TextSpan(
@@ -4568,7 +4586,10 @@ class _OccupancyGridPainter extends CustomPainter {
       oldDelegate.selectedRoadNodeId != selectedRoadNodeId ||
       oldDelegate.selectedRoadEdgeId != selectedRoadEdgeId ||
       oldDelegate.draftMarkerColor != draftMarkerColor ||
-      oldDelegate.showLabels != showLabels;
+      oldDelegate.showLabels != showLabels ||
+      oldDelegate.showLocationLabels != showLocationLabels ||
+      oldDelegate.showDockZoneLabels != showDockZoneLabels ||
+      oldDelegate.showRobotLabels != showRobotLabels;
 }
 
 /// A lightweight render proxy that captures the painted map's [RenderBox]

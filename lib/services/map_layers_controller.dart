@@ -4,7 +4,20 @@ import 'map_layers_store.dart';
 
 /// Which optional map overlays can be shown — dock, saved locations, the
 /// planner's current path, both costmaps, real-time laser scan, and zones.
-enum MapLayer { dock, locations, labels, path, globalCostmap, localCostmap, laserScan, zones, roadNetwork }
+enum MapLayer {
+  dock,
+  locations,
+  labels,
+  locationLabels,
+  dockZoneLabels,
+  robotLabels,
+  path,
+  globalCostmap,
+  localCostmap,
+  laserScan,
+  zones,
+  roadNetwork,
+}
 
 /// The single, app-wide "which overlays are visible" selection — shared by
 /// every live map view (Map View, Teleop, Create Map, Dashboard's
@@ -29,6 +42,9 @@ class MapLayersController extends ValueNotifier<Set<MapLayer>> {
           MapLayer.dock,
           MapLayer.locations,
           MapLayer.labels,
+          MapLayer.locationLabels,
+          MapLayer.dockZoneLabels,
+          MapLayer.robotLabels,
           MapLayer.path,
           MapLayer.zones,
           MapLayer.roadNetwork,
@@ -53,12 +69,21 @@ class MapLayersController extends ValueNotifier<Set<MapLayer>> {
         .map((name) => MapLayer.values.asNameMap()[name])
         .whereType<MapLayer>()
         .toSet();
-    // Ensure MapLayer.zones and roadNetwork are visible by default
+    // Ensure newly added default layers are visible if not yet persisted.
     if (!saved.contains('zones')) {
       loaded.add(MapLayer.zones);
     }
     if (!saved.contains('roadNetwork')) {
       loaded.add(MapLayer.roadNetwork);
+    }
+    if (!saved.contains('locationLabels')) {
+      loaded.add(MapLayer.locationLabels);
+    }
+    if (!saved.contains('dockZoneLabels')) {
+      loaded.add(MapLayer.dockZoneLabels);
+    }
+    if (!saved.contains('robotLabels')) {
+      loaded.add(MapLayer.robotLabels);
     }
     value = loaded;
   }

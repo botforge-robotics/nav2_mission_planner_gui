@@ -823,7 +823,36 @@ class _TeleopScreenState extends State<TeleopScreen> {
                 tile(MapLayer.locations, Icons.place_rounded, 'Saved Locations',
                     'Pins for every saved location'),
                 tile(MapLayer.labels, Icons.label_outline_rounded, 'Map Labels',
-                    'Waypoint, dock, and robot names'),
+                    'Show or hide all map text labels'),
+                if (visible.contains(MapLayer.labels)) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: AppSpacing.lg),
+                    child: tile(
+                      MapLayer.locationLabels,
+                      Icons.place_outlined,
+                      'Location & Waypoint Labels',
+                      'Names on waypoints, chargers, and parking pins',
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: AppSpacing.lg),
+                    child: tile(
+                      MapLayer.dockZoneLabels,
+                      Icons.ev_station_outlined,
+                      'Dock Zone Labels',
+                      'DOCK ZONE text inside dock safety boxes',
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: AppSpacing.lg),
+                    child: tile(
+                      MapLayer.robotLabels,
+                      Icons.smart_toy_outlined,
+                      'Robot Name Labels',
+                      'Robot names & battery above robot markers',
+                    ),
+                  ),
+                ],
                 tile(MapLayer.zones, Icons.polyline_rounded, 'Map Zones',
                     'Restricted areas, speed limits & corridors'),
                 tile(MapLayer.path, Icons.route_rounded, 'Planned Path',
