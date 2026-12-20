@@ -3751,7 +3751,7 @@ class _OccupancyGridPainter extends CustomPainter {
               text: node.name,
               style: TextStyle(
                 color: isDark ? Colors.white : Colors.black87,
-                fontSize: (9.5 * markerScale).clamp(8.0, 13.0),
+                fontSize: (7.5 * markerScale).clamp(6.0, 9.5),
                 fontWeight: isNodeSelected ? FontWeight.w700 : FontWeight.w500,
                 backgroundColor: isDark
                     ? Colors.black.withValues(alpha: 0.65)
@@ -4705,15 +4705,15 @@ class _OccupancyGridPainter extends CustomPainter {
       text: TextSpan(
         text: name,
         style: TextStyle(
-          fontSize: 11 * sizeScale,
+          fontSize: 8.5 * sizeScale,
           fontWeight: FontWeight.w600,
           color: textColor,
         ),
       ),
-    )..layout(maxWidth: 120 * sizeScale);
+    )..layout(maxWidth: 100 * sizeScale);
 
-    const paddingH = 6.0;
-    const paddingV = 3.0;
+    const paddingH = 4.5;
+    const paddingV = 2.0;
     final gap = 4 * sizeScale;
     final pillWidth = textPainter.width + paddingH * 2 * sizeScale;
     final pillHeight = textPainter.height + paddingV * 2 * sizeScale;

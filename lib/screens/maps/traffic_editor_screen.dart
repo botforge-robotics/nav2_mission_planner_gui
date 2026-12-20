@@ -2767,7 +2767,7 @@ class _RmfTrafficCanvasPainter extends CustomPainter {
       final displayName = v.name.isNotEmpty ? v.name : v.id;
       final textSpan = TextSpan(
         children: [
-          TextSpan(text: '$displayName ', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+          TextSpan(text: '$displayName ', style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Colors.white)),
           if (v.isCharger || v.isParking || v.isHoldingPoint || isIntersection)
             TextSpan(
               text: '[$typeLabel]',
