@@ -132,6 +132,31 @@ class FleetApiService {
     }
   }
 
+  Future<dynamic> _patch(String path, {dynamic body, Duration? timeout, bool allowRetry = true}) async {
+    final uri = Uri.parse('$baseUrl$path');
+    try {
+      final res = await http.patch(
+        uri,
+        headers: _headers,
+        body: body != null ? jsonEncode(body) : null,
+      ).timeout(timeout ?? const Duration(seconds: 15));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        if (res.body.isEmpty) return null;
+        return jsonDecode(res.body);
+      }
+      if (res.statusCode == 401 && allowRetry) {
+        final refreshed = await _tryRefreshToken();
+        if (refreshed) {
+          return await _patch(path, body: body, timeout: timeout, allowRetry: false);
+        }
+      }
+      throw FleetApiException(res.statusCode, 'PATCH $path failed: ${res.body}');
+    } catch (e) {
+      if (e is FleetApiException) rethrow;
+      throw FleetApiException(0, 'Failed to connect to Fleet Server at $baseUrl: $e');
+    }
+  }
+
   Future<dynamic> _delete(String path, {Duration? timeout, bool allowRetry = true}) async {
     final uri = Uri.parse('$baseUrl$path');
     try {
@@ -225,7 +250,7 @@ class FleetApiService {
     String? homeWaypoint,
     String? name,
   }) async {
-    await _put('/api/v1/robots/$robotId', body: {
+    await _patch('/api/v1/robots/$robotId', body: {
       if (levelId != null && levelId.isNotEmpty) 'levelId': levelId,
       if (dockWaypoint != null) 'dockWaypoint': dockWaypoint,
       if (homeWaypoint != null) 'homeWaypoint': homeWaypoint,
