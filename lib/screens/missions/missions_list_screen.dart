@@ -57,6 +57,7 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
 
   Future<void> _load() async {
     final api = _api;
+    final fleet = context.read<FleetProvider>();
     setState(() => _error = null);
     if (api != null) {
       try {
@@ -67,8 +68,20 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
           api.listSchedules(),
         ]);
         if (!mounted) return;
+        final robotMissions = (results[0] as List<Map<String, dynamic>>?) ?? [];
+        var merged = robotMissions;
+        if (fleet.isFleetMode && fleet.api != null) {
+          try {
+            final wf = await fleet.api!.getWorkflows();
+            final seen = robotMissions.map((m) => m['id']).toSet();
+            merged = [
+              ...robotMissions,
+              ...wf.where((w) => !seen.contains(w['id'])).map((w) => {...w, 'source': 'fleet'}),
+            ];
+          } catch (_) {}
+        }
         setState(() {
-          _missions = results[0] as List<Map<String, dynamic>>?;
+          _missions = merged;
           _runnerStatus = results[1] as Map<String, dynamic>?;
           _currentMap = results[2] as String?;
           _schedules = results[3] as List<Map<String, dynamic>>?;
@@ -77,12 +90,21 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
         if (!mounted) return;
         setState(() => _error = e);
       }
-    }
-    if (mounted) {
-      final fleet = context.read<FleetProvider>();
-      if (fleet.isFleetMode) {
-        fleet.refreshRobotsOnly();
+    } else if (fleet.isFleetMode && fleet.api != null) {
+      try {
+        final wf = await fleet.api!.getWorkflows();
+        if (!mounted) return;
+        setState(() {
+          _missions = wf.map((w) => {...w, 'source': 'fleet'}).toList();
+          _currentMap = fleet.selectedLevel?.name ?? 'L1';
+        });
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _missions ??= const []);
       }
+    }
+    if (mounted && fleet.isFleetMode) {
+      fleet.refreshRobotsOnly();
     }
   }
 
@@ -244,15 +266,14 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
     if (robotIp != null && (_api == null || _api!.robotIp != robotIp)) {
       _api = SdkApiService(robotIp);
     }
-    if (!_requested && _api != null) {
-      _requested = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
-    }
-
     final conn = context.watch<ConnectionProvider>();
     final fleet = context.watch<FleetProvider>();
     final isDesktop = Breakpoints.of(context) == DeviceClass.desktop;
     final hasConnection = conn.robot?.ip != null || fleet.isFleetMode;
+    if (!_requested && (_api != null || fleet.isFleetMode)) {
+      _requested = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
 
     final allTasks = _buildUnifiedTasks(fleet, conn);
     final filteredTasks = _filterTasks(allTasks);
@@ -404,38 +425,6 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
     }
 
   Widget _buildMissionLibraryView(BuildContext context, bool isDesktop) {
-    final fleet = context.watch<FleetProvider>();
-    if (_api == null && fleet.isFleetMode) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.hub_rounded, size: 36, color: AppColors.primary),
-              const SizedBox(height: AppSpacing.sm),
-              const Text(
-                'Open-RMF Fleet Mode Active',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Use "Dispatch Task" above to send Open-RMF patrol, delivery, or dock tasks to any fleet robot.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              FilledButton.tonalIcon(
-                onPressed: () => DispatchFleetTaskDialog.show(context),
-                icon: const Icon(Icons.send_rounded, size: 16),
-                label: const Text('Dispatch Open-RMF Task'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
     if (_missions == null && _error == null) {
       return const Padding(
         padding: EdgeInsets.all(AppSpacing.lg),

@@ -216,14 +216,42 @@ class FleetProvider extends ChangeNotifier {
     _pollTimer = null;
   }
 
+  static String _formatTaskTime(int? millis) {
+    if (millis == null || millis <= 0) return '—';
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis).toLocal();
+    final now = DateTime.now();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final ss = dt.second.toString().padLeft(2, '0');
+    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+      return '$hh:$mm:$ss';
+    }
+    final mo = dt.month.toString().padLeft(2, '0');
+    final dd = dt.day.toString().padLeft(2, '0');
+    return '$mo/$dd $hh:$mm';
+  }
+
   List<Map<String, dynamic>> _mergeMissionsAndRmfTasks(
     List<Map<String, dynamic>> missions,
     List<Map<String, dynamic>> rmfTasks,
     List<FleetRobotInfo> robots,
   ) {
     final robotIdByName = {for (final r in robots) r.name: r.id};
-    final merged = <Map<String, dynamic>>[...missions];
-    final seenIds = missions.map((m) => m['id']?.toString()).toSet();
+    final merged = <Map<String, dynamic>>[];
+    for (final m in missions) {
+      final copy = Map<String, dynamic>.from(m);
+      final ts = (copy['createdAt'] ?? copy['startedAt'] ?? copy['start_time']);
+      if (ts is num) {
+        copy['time'] = _formatTaskTime(ts.toInt());
+        copy['sortTs'] = ts.toInt();
+      } else if (ts is String && DateTime.tryParse(ts) != null) {
+        final dt = DateTime.parse(ts).millisecondsSinceEpoch;
+        copy['time'] = _formatTaskTime(dt);
+        copy['sortTs'] = dt;
+      }
+      merged.add(copy);
+    }
+    final seenIds = merged.map((m) => m['id']?.toString()).toSet();
 
     for (final t in rmfTasks) {
       final booking = t['booking'] is Map ? t['booking'] as Map : const {};
@@ -237,27 +265,63 @@ class FleetProvider extends ChangeNotifier {
       if (detail is Map) {
         final places = detail['places'];
         if (places is List && places.isNotEmpty) {
-          label = '$category: ${places.join(' → ')}';
+          if (places.length == 1) {
+            final p = places.first.toString();
+            label = p.toLowerCase().contains('dock')
+                ? 'Dock: $p'
+                : 'Go To: $p';
+          } else {
+            label = 'Patrol: ${places.join(' → ')}';
+          }
+        } else if (detail['pickup'] is Map && detail['dropoff'] is Map) {
+          final pu = (detail['pickup'] as Map)['place'] ?? '?';
+          final doff = (detail['dropoff'] as Map)['place'] ?? '?';
+          label = 'Delivery: $pu → $doff';
         } else if (detail['place'] != null) {
-          label = '$category: ${detail['place']}';
+          label = 'Go To: ${detail['place']}';
         }
       }
+
+      // Append active phase detail if underway
+      final activePhaseId = t['active']?.toString();
+      final phases = t['phases'] is Map ? t['phases'] as Map : null;
+      if (activePhaseId != null && phases != null && phases[activePhaseId] is Map) {
+        final phase = phases[activePhaseId] as Map;
+        final phaseCat = phase['category']?.toString();
+        if (phaseCat != null && phaseCat.isNotEmpty) {
+          label = '$label ($phaseCat)';
+        }
+      }
+
       final assigned = t['assigned_to'] is Map ? t['assigned_to'] as Map : null;
       final robotName = assigned?['name']?.toString();
       final status = (t['status'] ?? 'queued').toString();
+      final startMs = (t['unix_millis_start_time'] as num?)?.toInt() ??
+          (booking['unix_millis_request_time'] as num?)?.toInt() ??
+          (booking['unix_millis_earliest_start_time'] as num?)?.toInt();
+      final finishMs = (t['unix_millis_finish_time'] as num?)?.toInt();
+      final displayMs = (finishMs != null && finishMs > 0)
+          ? finishMs
+          : ((startMs != null && startMs > 0) ? startMs : null);
 
       merged.add({
         'id': id,
         'type': label,
         'name': label,
+        'actions': label,
         'workflowId': label,
         'status': status,
         'state': status,
+        'time': _formatTaskTime(displayMs),
+        'start_time': _formatTaskTime(startMs),
+        'sortTs': displayMs ?? 0,
         if (robotName != null) 'robot': robotName,
         if (robotName != null) 'robotId': robotIdByName[robotName] ?? robotName,
         'source': 'rmf',
       });
     }
+    merged.sort((a, b) =>
+        ((b['sortTs'] as num?) ?? 0).compareTo((a['sortTs'] as num?) ?? 0));
     return merged;
   }
 

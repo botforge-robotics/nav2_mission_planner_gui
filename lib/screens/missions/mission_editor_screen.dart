@@ -69,6 +69,7 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
   ({double x, double y, double theta})? _dockPose;
   String? _missionMap;
   String? _currentActiveMap;
+  String? _targetRobotName;
 
   bool get _isEditing => widget.existing != null;
   AppColorsTheme get colors => AppColors.of(context);
@@ -77,6 +78,7 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
   void initState() {
     super.initState();
     _missionMap = widget.existing?['map'] as String?;
+    _targetRobotName = widget.existing?['target_robot'] as String?;
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadLocations());
   }
 
@@ -1070,6 +1072,36 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
 
   // -- Save ---------------------------------------------------------------
 
+  Widget _buildFleetRobotPicker() {
+    final fleet = context.watch<FleetProvider>();
+    if (!fleet.isFleetMode) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: DropdownButtonFormField<String?>(
+        initialValue: fleet.robots.any((r) => r.name == _targetRobotName)
+            ? _targetRobotName
+            : null,
+        decoration: const InputDecoration(
+          labelText: 'Target Robot (Central Fleet)',
+          prefixIcon: Icon(Icons.smart_toy_outlined),
+        ),
+        items: [
+          const DropdownMenuItem<String?>(
+            value: null,
+            child: Text('Auto-Assign (Open-RMF)'),
+          ),
+          ...fleet.robots.map(
+            (r) => DropdownMenuItem<String?>(
+              value: r.name,
+              child: Text('${r.name} (${r.levelName ?? 'L1'})'),
+            ),
+          ),
+        ],
+        onChanged: (v) => setState(() => _targetRobotName = v),
+      ),
+    );
+  }
+
   Future<void> _save() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
@@ -1100,6 +1132,8 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
           'steps': _steps,
           'loop_count': _repeat == _Repeat.count ? _loopCount : 1,
           'loop_forever': _repeat == _Repeat.forever,
+          if (_targetRobotName != null && _targetRobotName!.isNotEmpty)
+            'target_robot': _targetRobotName,
           if (mapName != null && mapName.isNotEmpty) 'map': mapName,
         });
       }
@@ -1359,6 +1393,7 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
                                   prefixIcon: Icon(Icons.label_outline_rounded),
                                 ),
                               ),
+                              _buildFleetRobotPicker(),
                               const SizedBox(height: AppSpacing.sm),
                               Row(
                                 children: [
@@ -1817,6 +1852,7 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
                     decoration: const InputDecoration(
                         hintText: 'Mission name, e.g. Patrol Route A'),
                   ),
+                  _buildFleetRobotPicker(),
                   const SizedBox(height: AppSpacing.sm),
                   Row(
                     children: [

@@ -47,9 +47,11 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
   String? _selectedFleetName;
   String? _selectedRobotName; // null = Auto-assign via RMF Dispatcher auction
 
-  // Delivery parameters
+  // Delivery / Go To / Dock parameters
   final _pickupController = TextEditingController(text: 'station_a');
   final _dropoffController = TextEditingController(text: 'station_b');
+  final _goalController = TextEditingController();
+  final _dockController = TextEditingController();
 
   // Mission parameters
   List<Map<String, dynamic>> _availableMissions = [];
@@ -67,7 +69,11 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
   @override
   void initState() {
     super.initState();
-    _mode = widget.initialCategory == 'mission' ? 'mission' : 'delivery';
+    _mode = widget.initialCategory == 'mission'
+        ? 'mission'
+        : (widget.initialCategory == 'delivery'
+            ? 'delivery'
+            : (widget.initialCategory == 'dock' ? 'dock' : 'go_to'));
 
     final fleet = context.read<FleetProvider>();
     if (fleet.fleets.isNotEmpty) {
@@ -78,7 +84,22 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
 
     if (widget.initialRobotId != null) {
       final robot = fleet.robots.where((r) => r.id == widget.initialRobotId).firstOrNull;
-      if (robot != null) _selectedRobotName = robot.name;
+      if (robot != null) {
+        _selectedRobotName = robot.name;
+        if (robot.dockWaypoint != null && robot.dockWaypoint!.isNotEmpty) {
+          _dockController.text = robot.dockWaypoint!;
+        }
+      }
+    }
+
+    final locs = LocationsController.instance.value ?? const [];
+    final nonDock = locs.where((l) => l['isCharger'] != true && !(l['name']?.toString().toLowerCase().contains('standoff') ?? false)).toList();
+    if (nonDock.isNotEmpty && _goalController.text.isEmpty) {
+      _goalController.text = (nonDock.first['name'] ?? '').toString();
+    }
+    final chargers = locs.where((l) => l['isCharger'] == true).toList();
+    if (chargers.isNotEmpty && _dockController.text.isEmpty) {
+      _dockController.text = (chargers.first['name'] ?? '').toString();
     }
 
     _loadMissionsList();
@@ -127,6 +148,8 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
   void dispose() {
     _pickupController.dispose();
     _dropoffController.dispose();
+    _goalController.dispose();
+    _dockController.dispose();
     super.dispose();
   }
 
@@ -175,7 +198,35 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
       bool dispatchedViaDirectRobot = false;
       String? fallbackRobotName;
 
-      if (_mode == 'delivery') {
+      if (_mode == 'go_to') {
+        final goal = _goalController.text.trim();
+        if (goal.isEmpty) {
+          throw Exception('Please select or enter a destination waypoint.');
+        }
+        await fleet.dispatchRmfTask(
+          category: 'patrol',
+          description: {
+            'places': [goal],
+            'rounds': 1,
+          },
+          fleetName: _selectedFleetName,
+          robotName: _selectedRobotName,
+        );
+      } else if (_mode == 'dock') {
+        final dockName = _dockController.text.trim();
+        if (dockName.isEmpty) {
+          throw Exception('Please select or enter a dock / charger waypoint.');
+        }
+        await fleet.dispatchRmfTask(
+          category: 'patrol',
+          description: {
+            'places': [dockName],
+            'rounds': 1,
+          },
+          fleetName: _selectedFleetName,
+          robotName: _selectedRobotName,
+        );
+      } else if (_mode == 'delivery') {
         final pickup = _pickupController.text.trim();
         final dropoff = _dropoffController.text.trim();
         if (pickup.isEmpty || dropoff.isEmpty) {
@@ -539,31 +590,118 @@ class _DispatchFleetTaskDialogState extends State<DispatchFleetTaskDialog> {
                   ),
                 ),
 
-              // Task Mode Selection: Pickup & Delivery vs Run Mission
+              // Task Mode Selection: Go To Goal, Dock, Pickup & Delivery, Mission
               const Text('Dispatch Type', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  Expanded(
-                    child: ChoiceChip(
-                      avatar: const Icon(Icons.local_shipping_outlined, size: 18),
-                      label: const Center(child: Text('Pickup & Delivery')),
-                      selected: _mode == 'delivery',
-                      onSelected: (val) => setState(() => _mode = 'delivery'),
-                    ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.flag_outlined, size: 17),
+                    label: const Text('Go To Goal'),
+                    selected: _mode == 'go_to',
+                    onSelected: (_) => setState(() => _mode = 'go_to'),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ChoiceChip(
-                      avatar: const Icon(Icons.account_tree_outlined, size: 18),
-                      label: const Center(child: Text('Run Mission / Workflow')),
-                      selected: _mode == 'mission',
-                      onSelected: (val) => setState(() => _mode = 'mission'),
-                    ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.ev_station_outlined, size: 17),
+                    label: const Text('Dock / Charge'),
+                    selected: _mode == 'dock',
+                    onSelected: (_) => setState(() => _mode = 'dock'),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.local_shipping_outlined, size: 17),
+                    label: const Text('Delivery'),
+                    selected: _mode == 'delivery',
+                    onSelected: (_) => setState(() => _mode = 'delivery'),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.account_tree_outlined, size: 17),
+                    label: const Text('Mission'),
+                    selected: _mode == 'mission',
+                    onSelected: (_) => setState(() => _mode = 'mission'),
                   ),
                 ],
               ),
               const Divider(height: 28),
+
+              // Mode 0a: Single-Point Go To Goal
+              if (_mode == 'go_to') ...[
+                const Text('Destination Goal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const SizedBox(height: 8),
+                if (locations.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    initialValue: locations.any((l) => l['name'] == _goalController.text)
+                        ? _goalController.text
+                        : null,
+                    decoration: const InputDecoration(
+                      labelText: 'Target Waypoint *',
+                      prefixIcon: Icon(Icons.flag_rounded, color: Colors.blue),
+                    ),
+                    hint: Text(_goalController.text.isNotEmpty ? _goalController.text : 'Select Destination'),
+                    items: locations
+                        .where((l) => !(l['name']?.toString().toLowerCase().contains('standoff') ?? false))
+                        .map((loc) {
+                      final name = loc['name'] as String? ?? 'Point';
+                      return DropdownMenuItem(value: name, child: Text(name));
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) setState(() => _goalController.text = val);
+                    },
+                  )
+                else
+                  TextField(
+                    controller: _goalController,
+                    decoration: const InputDecoration(
+                      labelText: 'Target Waypoint *',
+                      hintText: 'e.g. L1_north_room',
+                      prefixIcon: Icon(Icons.flag_rounded, color: Colors.blue),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+              ],
+
+              // Mode 0b: Return to Dock / Charger
+              if (_mode == 'dock') ...[
+                const Text('Charging Dock', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                const SizedBox(height: 8),
+                Builder(
+                  builder: (context) {
+                    final chargers = locations
+                        .where((l) => l['isCharger'] == true)
+                        .toList();
+                    final dockOptions = chargers.isNotEmpty ? chargers : locations;
+                    if (dockOptions.isNotEmpty) {
+                      return DropdownButtonFormField<String>(
+                        initialValue: dockOptions.any((l) => l['name'] == _dockController.text)
+                            ? _dockController.text
+                            : null,
+                        decoration: const InputDecoration(
+                          labelText: 'Dock / Charger Waypoint *',
+                          prefixIcon: Icon(Icons.ev_station_rounded, color: Colors.amber),
+                        ),
+                        hint: Text(_dockController.text.isNotEmpty ? _dockController.text : 'Select Dock'),
+                        items: dockOptions.map((loc) {
+                          final name = loc['name'] as String? ?? 'Dock';
+                          return DropdownMenuItem(value: name, child: Text(name));
+                        }).toList(),
+                        onChanged: (val) {
+                          if (val != null) setState(() => _dockController.text = val);
+                        },
+                      );
+                    }
+                    return TextField(
+                      controller: _dockController,
+                      decoration: const InputDecoration(
+                        labelText: 'Dock / Charger Waypoint *',
+                        hintText: 'e.g. dock_mini_1',
+                        prefixIcon: Icon(Icons.ev_station_rounded, color: Colors.amber),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+              ],
 
               // Mode 1: Pickup & Delivery
               if (_mode == 'delivery') ...[

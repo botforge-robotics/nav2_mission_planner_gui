@@ -1329,11 +1329,17 @@ class _DashboardTasksOverviewCardState extends State<_DashboardTasksOverviewCard
                 builder: (context, constraints) {
                   return ClipRRect(
                     borderRadius: BorderRadius.circular(8),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                        child: DataTable(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      child: Scrollbar(
+                        thumbVisibility: true,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.vertical,
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                              child: DataTable(
                           headingRowColor: WidgetStateProperty.all(
                             Theme.of(context).brightness == Brightness.dark
                                 ? Colors.white.withValues(alpha: 0.05)
@@ -1421,15 +1427,18 @@ class _DashboardTasksOverviewCardState extends State<_DashboardTasksOverviewCard
                                         )
                                       : const SizedBox.shrink(),
                                 ),
-                              ],
-                            );
-                          }).toList(),
-                        ),
+                            ],
+                          );
+                        }).toList(),
                       ),
                     ),
-                  );
-                },
+                  ),
+                ),
               ),
+            ),
+            );
+          },
+        ),
           ],
         ),
       ),
