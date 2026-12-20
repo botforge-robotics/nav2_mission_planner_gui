@@ -2247,6 +2247,7 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
                   transformationController: _controller,
                   minScale: 0.02,
                   maxScale: 10,
+                  trackpadScrollCausesScale: true,
                   boundaryMargin: const EdgeInsets.all(double.infinity),
                   constrained: false,
                   onInteractionStart: (_) =>

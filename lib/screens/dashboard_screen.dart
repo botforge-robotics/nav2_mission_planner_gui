@@ -103,6 +103,13 @@ class _DashboardContent extends StatefulWidget {
 class _DashboardContentState extends State<_DashboardContent> {
   bool _isShowingUiInteraction = false;
   String? _lastShownInteractionId;
+  final ValueNotifier<bool> _hoveringMap = ValueNotifier<bool>(false);
+
+  @override
+  void dispose() {
+    _hoveringMap.dispose();
+    super.dispose();
+  }
   Map<String, dynamic>? _activeRobotInteraction;
 
   void _checkUiInteraction(SdkState sdkState) {
@@ -357,9 +364,12 @@ class _DashboardContentState extends State<_DashboardContent> {
             // Left Column (flex: 6): Robot Hero & Large Live Map
             Expanded(
               flex: 6,
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _hoveringMap,
+                builder: (context, lockScroll, _) => ListView(
+                  physics: lockScroll ? const NeverScrollableScrollPhysics() : null,
+                  padding: EdgeInsets.zero,
+                  children: [
                   if (_activeRobotInteraction != null) ...[
                     _buildRobotScreenActiveBanner(),
                     const SizedBox(height: AppSpacing.lg),
@@ -401,8 +411,10 @@ class _DashboardContentState extends State<_DashboardContent> {
                     robotIp: robotIp,
                     height: 440,
                     interactive: true,
+                    onHoverChanged: (h) => _hoveringMap.value = h,
                   ),
                 ],
+              ),
               ),
             ),
             const SizedBox(width: AppSpacing.xl),
@@ -429,9 +441,12 @@ class _DashboardContentState extends State<_DashboardContent> {
 
     return CenteredFormColumn(
       maxWidth: 720,
-      child: ListView(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        children: [
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _hoveringMap,
+        builder: (context, lockScroll, _) => ListView(
+          physics: lockScroll ? const NeverScrollableScrollPhysics() : null,
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          children: [
           if (_activeRobotInteraction != null) ...[
             _buildRobotScreenActiveBanner(),
             const SizedBox(height: AppSpacing.lg),
@@ -481,7 +496,8 @@ class _DashboardContentState extends State<_DashboardContent> {
                 mapName: sdkState.mapName,
                 sdkMode: sdkState.mode,
                 robotIp: robotIp,
-                interactive: true),
+                interactive: true,
+                onHoverChanged: (h) => _hoveringMap.value = h),
           ),
           const SizedBox(height: AppSpacing.lg),
           FadeSlideIn(
@@ -489,6 +505,7 @@ class _DashboardContentState extends State<_DashboardContent> {
             child: _AlertsCard(robotIp: robotIp),
           ),
         ],
+        ),
       ),
     );
   }
@@ -2061,6 +2078,7 @@ class _MapPreviewCard extends StatefulWidget {
     this.sdkMode,
     this.height = 140,
     this.interactive = false,
+    this.onHoverChanged,
   });
 
   final Ros2? ros2;
@@ -2069,6 +2087,7 @@ class _MapPreviewCard extends StatefulWidget {
   final String robotIp;
   final double height;
   final bool interactive;
+  final ValueChanged<bool>? onHoverChanged;
 
   @override
   State<_MapPreviewCard> createState() => _MapPreviewCardState();
@@ -2298,8 +2317,15 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                         : Stack(
                             children: [
                               Positioned.fill(
-                                child: ValueListenableBuilder<
-                                    Set<MapLayer>>(
+                                child: MouseRegion(
+                                  onEnter: (_) {
+                                    if (widget.interactive && _enableInteractions) {
+                                      widget.onHoverChanged?.call(true);
+                                    }
+                                  },
+                                  onExit: (_) => widget.onHoverChanged?.call(false),
+                                  child: ValueListenableBuilder<
+                                      Set<MapLayer>>(
                                   valueListenable:
                                       MapLayersController.instance,
                                   builder: (context, visibleLayers, _) =>
@@ -2352,6 +2378,7 @@ class _MapPreviewCardState extends State<_MapPreviewCard> {
                                     },
                                     ),
                                   ),
+                                ),
                                 ),
                               ),
                               if (showNoActiveMap && !_gridLoaded)
