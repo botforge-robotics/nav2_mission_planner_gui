@@ -837,6 +837,8 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         "The robot's saved dock position"),
                     tile(MapLayer.locations, Icons.place_rounded, 'Saved Locations',
                         'Pins for every saved location'),
+                    tile(MapLayer.labels, Icons.label_outline_rounded, 'Map Labels',
+                        'Waypoint, dock, and robot names'),
                     tile(MapLayer.zones, Icons.polyline_rounded, 'Map Zones',
                         'Restricted areas, speed limits & corridors'),
                     tile(MapLayer.roadNetwork, Icons.alt_route_rounded, 'Road Network',
@@ -3045,6 +3047,7 @@ class _DesktopStudioSidebar extends StatelessWidget {
               return Column(
                 children: [
                   layerTile(MapLayer.dock, Icons.ev_station_rounded, 'Docking Station'),
+                  layerTile(MapLayer.labels, Icons.label_outline_rounded, 'Map Labels'),
                   layerTile(MapLayer.zones, Icons.polyline_rounded, 'Map Zones'),
                   layerTile(MapLayer.roadNetwork, Icons.alt_route_rounded, 'Road Network'),
                   layerTile(MapLayer.path, Icons.route_rounded, 'Planned Path'),

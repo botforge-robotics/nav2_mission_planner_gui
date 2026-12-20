@@ -4,7 +4,7 @@ import 'map_layers_store.dart';
 
 /// Which optional map overlays can be shown — dock, saved locations, the
 /// planner's current path, both costmaps, real-time laser scan, and zones.
-enum MapLayer { dock, locations, path, globalCostmap, localCostmap, laserScan, zones, roadNetwork }
+enum MapLayer { dock, locations, labels, path, globalCostmap, localCostmap, laserScan, zones, roadNetwork }
 
 /// The single, app-wide "which overlays are visible" selection — shared by
 /// every live map view (Map View, Teleop, Create Map, Dashboard's
@@ -28,6 +28,7 @@ class MapLayersController extends ValueNotifier<Set<MapLayer>> {
       : super({
           MapLayer.dock,
           MapLayer.locations,
+          MapLayer.labels,
           MapLayer.path,
           MapLayer.zones,
           MapLayer.roadNetwork,

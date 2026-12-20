@@ -816,6 +816,8 @@ class _TeleopScreenState extends State<TeleopScreen> {
                     "The robot's saved dock position"),
                 tile(MapLayer.locations, Icons.place_rounded, 'Saved Locations',
                     'Pins for every saved location'),
+                tile(MapLayer.labels, Icons.label_outline_rounded, 'Map Labels',
+                    'Waypoint, dock, and robot names'),
                 tile(MapLayer.zones, Icons.polyline_rounded, 'Map Zones',
                     'Restricted areas, speed limits & corridors'),
                 tile(MapLayer.path, Icons.route_rounded, 'Planned Path',

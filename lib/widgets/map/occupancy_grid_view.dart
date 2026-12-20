@@ -21,6 +21,7 @@ import '../../providers/fleet_provider.dart';
 import 'package:provider/provider.dart';
 import '../../models/road_network.dart';
 import '../../services/active_map_controller.dart';
+import '../../services/map_layers_controller.dart';
 import '../../theme/app_theme.dart';
 import '../design/fade_in.dart';
 import '../design/skeleton.dart';
@@ -243,6 +244,7 @@ class OccupancyGridView extends StatefulWidget {
     this.newsCompassMargin = const EdgeInsets.all(10),
     this.slamAnchorYawRad,
     this.northYawRad,
+    this.showLabels,
   });
 
   /// The active map name to display, or null to track [ActiveMapController.instance.activeMap].
@@ -430,6 +432,7 @@ class OccupancyGridView extends StatefulWidget {
   final void Function(nav_msgs.OccupancyGrid grid)? onGridChanged;
   final void Function(nav_msgs.OccupancyGrid costmap)? onGlobalCostmapChanged;
   final Color? draftMarkerColor;
+  final bool? showLabels;
   final nav_msgs.OccupancyGrid? overrideGrid;
 
   @override
@@ -2179,6 +2182,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             selectedRoadNodeId: widget.selectedRoadNodeId ?? _draggingRoadNodeId,
             selectedRoadEdgeId: widget.selectedRoadEdgeId,
             draftMarkerColor: widget.draftMarkerColor,
+            showLabels: widget.showLabels ??
+                MapLayersController.instance.value.contains(MapLayer.labels),
             robotRadius: widget.robotRadius,
             canvasRotationRad: -(widget.isMapping
                     ? (widget.slamAnchorYawRad ?? 0.0)
@@ -2730,6 +2735,7 @@ class _OccupancyGridPainter extends CustomPainter {
     this.selectedRoadNodeId,
     this.selectedRoadEdgeId,
     this.draftMarkerColor,
+    this.showLabels = true,
     this.robotRadius = GoalPoseValidator.robotRadiusMeters,
     this.canvasRotationRad = 0.0,
   });
@@ -2785,6 +2791,7 @@ class _OccupancyGridPainter extends CustomPainter {
   final int? selectedRoadNodeId;
   final int? selectedRoadEdgeId;
   final Color? draftMarkerColor;
+  final bool showLabels;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2894,7 +2901,7 @@ class _OccupancyGridPainter extends CustomPainter {
       if (!isCharger) {
         _drawPin(canvas, center, pinColor, pinIcon, sizeScale: markerScale);
       }
-      if (displayLabel.isNotEmpty) {
+      if (showLabels && displayLabel.isNotEmpty) {
         _drawPinLabel(canvas, center, displayLabel, sizeScale: markerScale);
       }
     }
@@ -2938,25 +2945,27 @@ class _OccupancyGridPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6 * markerScale,
         );
-        final labelCenter = relToPx(0.125, 0.0);
-        final tp = TextPainter(
-          text: TextSpan(
-            text: 'DOCK ZONE',
-            style: TextStyle(
-              color: const Color(0xFFEA580C),
-              fontSize: 8.5 * markerScale,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.4,
+        if (showLabels) {
+          final labelCenter = relToPx(0.125, 0.0);
+          final tp = TextPainter(
+            text: TextSpan(
+              text: 'DOCK ZONE',
+              style: TextStyle(
+                color: const Color(0xFFEA580C),
+                fontSize: 8.5 * markerScale,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+              ),
             ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        _paintUpright(canvas, labelCenter, () {
-          tp.paint(
-            canvas,
-            labelCenter - Offset(tp.width / 2, tp.height / 2),
-          );
-        });
+            textDirection: TextDirection.ltr,
+          )..layout();
+          _paintUpright(canvas, labelCenter, () {
+            tp.paint(
+              canvas,
+              labelCenter - Offset(tp.width / 2, tp.height / 2),
+            );
+          });
+        }
       }
 
       // Connecting guide line
@@ -3060,10 +3069,12 @@ class _OccupancyGridPainter extends CustomPainter {
         );
 
         // Draw robot name label with battery percentage above marker
-        final label = robot.batteryPercent != null
-            ? '${robot.name} (${robot.batteryPercent!.toInt()}%)'
-            : robot.name;
-        _drawPinLabel(canvas, center, label, sizeScale: markerScale);
+        if (showLabels) {
+          final label = robot.batteryPercent != null
+              ? '${robot.name} (${robot.batteryPercent!.toInt()}%)'
+              : robot.name;
+          _drawPinLabel(canvas, center, label, sizeScale: markerScale);
+        }
       }
     } else if (p != null) {
       final center =
@@ -3743,25 +3754,27 @@ class _OccupancyGridPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6 * markerScale,
         );
-        final labelCenter = relToPx(0.125, 0.0);
-        final tp = TextPainter(
-          text: TextSpan(
-            text: 'DOCK ZONE',
-            style: TextStyle(
-              color: const Color(0xFFEA580C),
-              fontSize: 8.5 * markerScale,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.4,
+        if (showLabels) {
+          final labelCenter = relToPx(0.125, 0.0);
+          final tp = TextPainter(
+            text: TextSpan(
+              text: 'DOCK ZONE',
+              style: TextStyle(
+                color: const Color(0xFFEA580C),
+                fontSize: 8.5 * markerScale,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+              ),
             ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        _paintUpright(canvas, labelCenter, () {
-          tp.paint(
-            canvas,
-            labelCenter - Offset(tp.width / 2, tp.height / 2),
-          );
-        });
+            textDirection: TextDirection.ltr,
+          )..layout();
+          _paintUpright(canvas, labelCenter, () {
+            tp.paint(
+              canvas,
+              labelCenter - Offset(tp.width / 2, tp.height / 2),
+            );
+          });
+        }
       }
 
       // Connecting guide line
@@ -4503,7 +4516,8 @@ class _OccupancyGridPainter extends CustomPainter {
       oldDelegate.roadNetworkEditorMode != roadNetworkEditorMode ||
       oldDelegate.selectedRoadNodeId != selectedRoadNodeId ||
       oldDelegate.selectedRoadEdgeId != selectedRoadEdgeId ||
-      oldDelegate.draftMarkerColor != draftMarkerColor;
+      oldDelegate.draftMarkerColor != draftMarkerColor ||
+      oldDelegate.showLabels != showLabels;
 }
 
 /// A lightweight render proxy that captures the painted map's [RenderBox]
