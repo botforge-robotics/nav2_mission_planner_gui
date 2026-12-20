@@ -1138,12 +1138,16 @@ class _MissionEditorScreenState extends State<MissionEditorScreen> {
         });
       }
 
-      // 2. Also save to local robot if available
+      // 2. Also save to local robot if available (best-effort in fleet mode)
       if (api != null) {
-        await api.putMission(id, name, _steps,
-            loopCount: _repeat == _Repeat.count ? _loopCount : 1,
-            loopForever: _repeat == _Repeat.forever,
-            map: mapName);
+        try {
+          await api.putMission(id, name, _steps,
+              loopCount: _repeat == _Repeat.count ? _loopCount : 1,
+              loopForever: _repeat == _Repeat.forever,
+              map: mapName);
+        } catch (_) {
+          if (!fleet.isFleetMode || fleet.api == null) rethrow;
+        }
       }
       if (!mounted) return;
       _goBack(true);

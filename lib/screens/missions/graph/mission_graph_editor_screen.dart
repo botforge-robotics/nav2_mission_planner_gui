@@ -288,9 +288,13 @@ class _MissionGraphEditorScreenState extends State<MissionGraphEditorScreen> {
         await fleet.api!.saveWorkflow(_graph.toJson());
       }
 
-      // 2. Also save to connected robot if available
+      // 2. Also save to connected robot if available (best-effort in fleet mode)
       if (api != null) {
-        await api.putGraphMission(_graph.toJson());
+        try {
+          await api.putGraphMission(_graph.toJson());
+        } catch (_) {
+          if (!fleet.isFleetMode || fleet.api == null) rethrow;
+        }
       }
 
       // Auto-sync start node trigger/schedule to robot schedule store

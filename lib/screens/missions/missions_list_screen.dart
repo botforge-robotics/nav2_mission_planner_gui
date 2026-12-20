@@ -88,7 +88,22 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
         });
       } on SdkApiException catch (e) {
         if (!mounted) return;
-        setState(() => _error = e);
+        if (fleet.isFleetMode && fleet.api != null) {
+          try {
+            final wf = await fleet.api!.getWorkflows();
+            if (!mounted) return;
+            setState(() {
+              _missions = wf.map((w) => {...w, 'source': 'fleet'}).toList();
+              _currentMap = fleet.selectedLevel?.name ?? 'L1';
+              _error = null;
+            });
+          } catch (_) {
+            if (!mounted) return;
+            setState(() => _missions ??= const []);
+          }
+        } else {
+          setState(() => _error = e);
+        }
       }
     } else if (fleet.isFleetMode && fleet.api != null) {
       try {
