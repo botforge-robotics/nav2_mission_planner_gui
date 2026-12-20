@@ -68,6 +68,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
   bool _savingLocation = false;
 
   bool _zoneEditorMode = false;
+  bool _showEditorsPanel = true;
   String? _selectedZoneId;
   int? _activeZoneVertexIndex;
   bool _savingZone = false;
@@ -1754,6 +1755,23 @@ class _MapViewScreenState extends State<MapViewScreen> {
             ],
           ],
         ),
+        actions: [
+          if (isDesktop)
+            Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.sm),
+              child: TextButton.icon(
+                icon: Icon(
+                  _showEditorsPanel
+                      ? Icons.view_sidebar_rounded
+                      : Icons.view_sidebar_outlined,
+                  size: 18,
+                ),
+                label: Text(_showEditorsPanel ? 'Hide Editors' : 'Show Editors'),
+                onPressed: () =>
+                    setState(() => _showEditorsPanel = !_showEditorsPanel),
+              ),
+            ),
+        ],
       ),
       body: (ros2 == null && !(fleet.isFleetMode && _fleetLevelGrid != null))
           ? const Center(child: Text('Not connected.'))
@@ -2072,6 +2090,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         ],
                       ),
                     ),
+                    if (_showEditorsPanel)
                     _DesktopStudioSidebar(
                       onLocalizeMap: () {
                         setState(() {

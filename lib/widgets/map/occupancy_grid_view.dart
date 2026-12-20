@@ -2886,7 +2886,14 @@ class _OccupancyGridPainter extends CustomPainter {
         }
       }
 
-      _drawPin(canvas, center, pinColor, pinIcon, sizeScale: markerScale);
+      // Skip generic pin for isCharger / isStandoff because drawDockAndZone draws
+      // dedicated Dock Station + Standoff markers at these exact coordinates.
+      if (isStandoff) {
+        continue;
+      }
+      if (!isCharger) {
+        _drawPin(canvas, center, pinColor, pinIcon, sizeScale: markerScale);
+      }
       if (displayLabel.isNotEmpty) {
         _drawPinLabel(canvas, center, displayLabel, sizeScale: markerScale);
       }
