@@ -12,6 +12,7 @@ import '../../providers/fleet_provider.dart';
 import '../../providers/robot_telemetry_provider.dart';
 import '../../services/active_map_controller.dart';
 import '../../services/dock_pose_controller.dart';
+import '../../services/fleet_level_map_loader.dart';
 import '../../services/locations_controller.dart';
 import '../../services/map_layers_controller.dart';
 import '../../services/sdk_api_service.dart';
@@ -117,6 +118,21 @@ class _TeleopScreenState extends State<TeleopScreen> {
 
   Publisher<geometry_msgs.Twist>? _cmdVelPub;
   Ros2? _cmdVelRos2;
+  nav_msgs.OccupancyGrid? _fleetGrid;
+  String? _loadedFleetLevelId;
+
+  Future<void> _syncFleetGrid(FleetProvider fleet) async {
+    if (!fleet.isFleetMode) return;
+    final lvl = fleet.selectedLevel;
+    if (lvl == null || lvl.id == _loadedFleetLevelId) return;
+    _loadedFleetLevelId = lvl.id;
+    LocationsController.instance.refreshFromFleet(fleet, levelName: lvl.name);
+    final grid = await FleetLevelMapLoader.loadLevelGrid(fleet, lvl);
+    if (!mounted || fleet.selectedLevelId != lvl.id) return;
+    if (grid != null) {
+      setState(() => _fleetGrid = grid);
+    }
+  }
 
   Publisher<geometry_msgs.Twist>? _getCmdVelPublisher() {
     final ros2 = context.read<ConnectionProvider>().ros2;
@@ -408,14 +424,21 @@ class _TeleopScreenState extends State<TeleopScreen> {
     if (_velocitySending) return;
     _velocitySending = true;
 
+    final fleet = context.read<FleetProvider>();
     while (_pendingVelocity != null) {
       final cmd = _pendingVelocity!;
       _pendingVelocity = null;
       try {
-        await _api?.setVelocity(cmd.linear, cmd.angular);
+        if (fleet.isFleetMode && fleet.selectedRobot != null && _api == null) {
+          await fleet.api?.sendRobotTeleop(fleet.selectedRobot!.id, cmd.linear, cmd.angular);
+        } else {
+          await _api?.setVelocity(cmd.linear, cmd.angular);
+        }
         if (_motionError != null && mounted) setState(() => _motionError = null);
       } on SdkApiException catch (e) {
         if (mounted) setState(() => _motionError = e.message);
+      } catch (e) {
+        if (mounted) setState(() => _motionError = e.toString());
       }
     }
     _velocitySending = false;
@@ -840,6 +863,12 @@ class _TeleopScreenState extends State<TeleopScreen> {
     final isDesktop = Breakpoints.of(context) == DeviceClass.desktop || isLandscape;
 
     final fleet = context.watch<FleetProvider>();
+    if (fleet.isFleetMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncFleetGrid(fleet);
+      });
+    }
+    final hasTarget = robotIp != null || (fleet.isFleetMode && fleet.selectedRobot != null);
 
     if (isDesktop) {
       return Scaffold(
@@ -936,7 +965,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
           ],
         ),
         body: SafeArea(
-          child: robotIp == null
+          child: !hasTarget
               ? const Center(child: Text('Not connected.'))
               : Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -948,6 +977,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
                         valueListenable: LocationsController.instance,
                         builder: (context, locations, _) => _LiveMapSection(
                           ros2: ros2,
+                          fleetGrid: fleet.isFleetMode ? _fleetGrid : null,
                           telemetry: telemetry,
                           api: _api,
                           fullBleed: true,
@@ -1150,7 +1180,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
         ],
       ),
       body: SafeArea(
-        child: robotIp == null
+        child: !hasTarget
             ? const Center(child: Text('Not connected.'))
             : Column(
                 children: [
@@ -1163,6 +1193,7 @@ class _TeleopScreenState extends State<TeleopScreen> {
                     valueListenable: LocationsController.instance,
                     builder: (context, locations, _) => _LiveMapSection(
                       ros2: ros2,
+                      fleetGrid: fleet.isFleetMode ? _fleetGrid : null,
                       telemetry: telemetry,
                       api: _api,
                       fullBleed: isMobile,
@@ -1338,9 +1369,11 @@ class _LiveMapSection extends StatelessWidget {
     this.onCancelMarker,
     this.onGridChanged,
     this.onGlobalCostmapChanged,
+    this.fleetGrid,
   });
 
   final Ros2? ros2;
+  final nav_msgs.OccupancyGrid? fleetGrid;
   final RobotTelemetryProvider telemetry;
   final SdkApiService? api;
   final bool fullBleed;
@@ -1460,9 +1493,10 @@ class _LiveMapSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
+    final fleet = context.watch<FleetProvider>();
     Widget mapContent = Container(
       color: colors.surfaceSunken,
-      child: ros2 == null
+      child: (ros2 == null && fleetGrid == null)
           ? const Center(child: Text('Not connected.'))
           : Stack(
               children: [
@@ -1479,7 +1513,8 @@ class _LiveMapSection extends StatelessWidget {
                         RoadNetworkController.instance,
                       ]),
                       builder: (context, _) => OccupancyGridView(
-                        ros2: ros2!,
+                        ros2: ros2,
+                        overrideGrid: fleetGrid,
                         mapName: ActiveMapController.instance.activeMap,
                         interactive: true,
                         showRobot: true,
@@ -1600,7 +1635,7 @@ class _LiveMapSection extends StatelessWidget {
                       ],
                     ),
                   )
-                else if (api != null)
+                else if (api != null && !fleet.isFleetMode)
                   Positioned(
                     left: AppSpacing.sm,
                     right: AppSpacing.sm,

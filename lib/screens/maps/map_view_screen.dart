@@ -1886,6 +1886,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                           ),
                           if (!_posePicking &&
                               !telemetry.localized &&
+                              !fleet.isFleetMode &&
                               api != null)
                             Positioned(
                               left: AppSpacing.md,
@@ -2234,7 +2235,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
                         },
                       ),
                     ),
-                    if (!_posePicking && !telemetry.localized && api != null)
+                    if (!_posePicking && !telemetry.localized && !fleet.isFleetMode && api != null)
                       Positioned(
                         left: AppSpacing.md,
                         right: 80,

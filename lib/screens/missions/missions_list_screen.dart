@@ -404,6 +404,38 @@ class _MissionsListScreenState extends State<MissionsListScreen> {
     }
 
   Widget _buildMissionLibraryView(BuildContext context, bool isDesktop) {
+    final fleet = context.watch<FleetProvider>();
+    if (_api == null && fleet.isFleetMode) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.hub_rounded, size: 36, color: AppColors.primary),
+              const SizedBox(height: AppSpacing.sm),
+              const Text(
+                'Open-RMF Fleet Mode Active',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Use "Dispatch Task" above to send Open-RMF patrol, delivery, or dock tasks to any fleet robot.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              FilledButton.tonalIcon(
+                onPressed: () => DispatchFleetTaskDialog.show(context),
+                icon: const Icon(Icons.send_rounded, size: 16),
+                label: const Text('Dispatch Open-RMF Task'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (_missions == null && _error == null) {
       return const Padding(
         padding: EdgeInsets.all(AppSpacing.lg),

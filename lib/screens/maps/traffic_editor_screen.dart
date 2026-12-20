@@ -957,11 +957,11 @@ class _TrafficEditorScreenState extends State<TrafficEditorScreen> {
                           color: AppColors.background,
                           child: Stack(
                             children: [
-                              if (ros2 != null && _activeGrid != null)
+                              if (ros2 != null || _activeGrid != null)
                                 Positioned.fill(
                                   child: OccupancyGridView(
                                     ros2: ros2,
-                                    overrideGrid: fleet.isFleetMode ? _activeGrid : null,
+                                    overrideGrid: _activeGrid,
                                     interactive: true,
                                     showRobot: true,
                                     showDock: true,
