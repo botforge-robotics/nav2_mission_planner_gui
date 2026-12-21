@@ -910,6 +910,7 @@ class _DashboardDevicesControlCardState
   List<Map<String, dynamic>> _devices = [];
   bool _loaded = false;
   final Map<String, String> _selectedFloors = {};
+  String? _selectedDoorId;
   final Map<String, Map<String, dynamic>> _deviceStatuses = {};
   Timer? _statusTimer;
 
@@ -966,8 +967,14 @@ class _DashboardDevicesControlCardState
     if (!_loaded && fleet.isAuthenticated) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadDevices());
     }
-    final liftsAndDoors =
-        _devices.where((d) => d['type'] == 'lift' || d['type'] == 'door').toList();
+    final lifts = _devices.where((d) => d['type'] == 'lift').toList();
+    final doors = _devices.where((d) => d['type'] == 'door').toList();
+    final selectedDoor = doors.isEmpty
+        ? null
+        : doors.firstWhere(
+            (d) => d['id']?.toString() == _selectedDoorId,
+            orElse: () => doors.first,
+          );
     final levelNames = fleet.levels.map((l) => l.name).toList();
     if (levelNames.isEmpty) levelNames.addAll(['L1', 'L2']);
 
@@ -995,7 +1002,7 @@ class _DashboardDevicesControlCardState
               ],
             ),
             const SizedBox(height: AppSpacing.sm),
-            if (liftsAndDoors.isEmpty)
+            if (lifts.isEmpty && doors.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
@@ -1003,11 +1010,10 @@ class _DashboardDevicesControlCardState
                   style: TextStyle(fontSize: 12, color: colors.textSecondary),
                 ),
               )
-            else
-              ...liftsAndDoors.map((dev) {
+            else ...[
+              ...lifts.map((dev) {
                 final id = dev['id']?.toString() ?? '';
-                final name = dev['name']?.toString() ?? 'Device';
-                final isLift = dev['type'] == 'lift';
+                final name = dev['name']?.toString() ?? 'Lift';
                 final floor = _selectedFloors[id] ?? levelNames.first;
 
                 return Container(
@@ -1023,13 +1029,8 @@ class _DashboardDevicesControlCardState
                     children: [
                       Row(
                         children: [
-                          Icon(
-                            isLift
-                                ? Icons.elevator_rounded
-                                : Icons.sensor_door_outlined,
-                            size: 16,
-                            color: isLift ? colors.primary : Colors.amber.shade700,
-                          ),
+                          Icon(Icons.elevator_rounded,
+                              size: 16, color: colors.primary),
                           const SizedBox(width: 6),
                           Text(
                             name,
@@ -1038,7 +1039,7 @@ class _DashboardDevicesControlCardState
                           ),
                           const Spacer(),
                           Text(
-                            isLift ? 'LIFT' : 'DOOR',
+                            'LIFT',
                             style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
@@ -1046,7 +1047,7 @@ class _DashboardDevicesControlCardState
                           ),
                         ],
                       ),
-                      if (isLift && _deviceStatuses[id] != null) ...[
+                      if (_deviceStatuses[id] != null) ...[
                         const SizedBox(height: 6),
                         Builder(
                           builder: (_) {
@@ -1054,28 +1055,42 @@ class _DashboardDevicesControlCardState
                             final detail = st['detail'] is Map
                                 ? Map<String, dynamic>.from(st['detail'] as Map)
                                 : const <String, dynamic>{};
-                            final curFloor = detail['currentFloor']?.toString() ?? '-';
-                            final destFloor = detail['destinationFloor']?.toString();
-                            final doorSt = detail['doorState']?.toString() ?? st['state']?.toString() ?? 'unknown';
-                            final motionSt = detail['motionState']?.toString() ?? 'stopped';
-                            final caller = detail['sessionId']?.toString() ?? '';
-                            final autoCloseSec = (detail['doorCloseTimeoutSec'] as num?)?.toDouble();
+                            final curFloor =
+                                detail['currentFloor']?.toString() ?? '-';
+                            final destFloor =
+                                detail['destinationFloor']?.toString();
+                            final doorSt = detail['doorState']?.toString() ??
+                                st['state']?.toString() ??
+                                'unknown';
+                            final motionSt =
+                                detail['motionState']?.toString() ?? 'stopped';
+                            final caller =
+                                detail['sessionId']?.toString() ?? '';
+                            final autoCloseSec =
+                                (detail['doorCloseTimeoutSec'] as num?)
+                                    ?.toDouble();
                             final isCalling = destFloor != null &&
                                 destFloor.isNotEmpty &&
-                                (destFloor != curFloor || motionSt != 'stopped');
+                                (destFloor != curFloor ||
+                                    motionSt != 'stopped');
                             return Wrap(
                               spacing: 6,
                               runSpacing: 4,
                               children: [
                                 Chip(
                                   visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  label: Text('Floor: $curFloor', style: const TextStyle(fontSize: 11)),
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  label: Text('Floor: $curFloor',
+                                      style: const TextStyle(fontSize: 11)),
                                 ),
                                 Chip(
                                   visualDensity: VisualDensity.compact,
-                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                  backgroundColor: isCalling ? Colors.amber.withValues(alpha: 0.2) : null,
+                                  materialTapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  backgroundColor: isCalling
+                                      ? Colors.amber.withValues(alpha: 0.2)
+                                      : null,
                                   label: Text(
                                     isCalling
                                         ? 'Calling -> $destFloor ($motionSt)'
@@ -1086,14 +1101,19 @@ class _DashboardDevicesControlCardState
                                 if (autoCloseSec != null && autoCloseSec > 0)
                                   Chip(
                                     visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    label: Text('Auto-close: ${autoCloseSec.toStringAsFixed(0)}s', style: const TextStyle(fontSize: 11)),
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    label: Text(
+                                        'Auto-close: ${autoCloseSec.toStringAsFixed(0)}s',
+                                        style: const TextStyle(fontSize: 11)),
                                   ),
                                 if (caller.isNotEmpty)
                                   Chip(
                                     visualDensity: VisualDensity.compact,
-                                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    label: Text('Caller: $caller', style: const TextStyle(fontSize: 11)),
+                                    materialTapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    label: Text('Caller: $caller',
+                                        style: const TextStyle(fontSize: 11)),
                                   ),
                               ],
                             );
@@ -1106,102 +1126,188 @@ class _DashboardDevicesControlCardState
                         runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          if (isLift) ...[
-                            SizedBox(
-                              width: 88,
-                              child: DropdownButtonFormField<String>(
-                                initialValue: levelNames.contains(floor)
-                                    ? floor
-                                    : levelNames.first,
+                          SizedBox(
+                            width: 88,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: levelNames.contains(floor)
+                                  ? floor
+                                  : levelNames.first,
+                              isDense: true,
+                              decoration: const InputDecoration(
                                 isDense: true,
-                                decoration: const InputDecoration(
-                                  isDense: true,
-                                  contentPadding: EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 6),
-                                ),
-                                items: levelNames
-                                    .map((f) => DropdownMenuItem(
-                                        value: f,
-                                        child: Text(f,
-                                            style:
-                                                const TextStyle(fontSize: 12))))
-                                    .toList(),
-                                onChanged: (v) {
-                                  if (v != null) {
-                                    setState(() => _selectedFloors[id] = v);
-                                  }
-                                },
+                                contentPadding: EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 6),
                               ),
-                            ),
-                            FilledButton.tonal(
-                              style: FilledButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                              ),
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                try {
-                                  await fleet.api?.commandDevice(id, 'call',
-                                      args: {'destination': floor});
-                                  messenger.showSnackBar(SnackBar(
-                                      content: Text('Called $name to $floor')));
-                                } catch (e) {
-                                  messenger.showSnackBar(SnackBar(
-                                      content: Text('Lift call failed: $e')));
+                              items: levelNames
+                                  .map((f) => DropdownMenuItem(
+                                      value: f,
+                                      child: Text(f,
+                                          style:
+                                              const TextStyle(fontSize: 12))))
+                                  .toList(),
+                              onChanged: (v) {
+                                if (v != null) {
+                                  setState(() => _selectedFloors[id] = v);
                                 }
                               },
-                              child: const Text('Call Lift',
-                                  style: TextStyle(fontSize: 12)),
                             ),
-                          ] else ...[
-                            OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                              ),
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                try {
-                                  await fleet.api?.commandDevice(id, 'open');
-                                  messenger.showSnackBar(
-                                      SnackBar(content: Text('Opened $name')));
-                                } catch (e) {
-                                  messenger.showSnackBar(
-                                      SnackBar(content: Text('Open failed: $e')));
-                                }
-                              },
-                              child: const Text('Open',
-                                  style: TextStyle(fontSize: 12)),
+                          ),
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 10),
                             ),
-                            OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 10),
-                              ),
-                              onPressed: () async {
-                                final messenger = ScaffoldMessenger.of(context);
-                                try {
-                                  await fleet.api?.commandDevice(id, 'close');
-                                  messenger.showSnackBar(
-                                      SnackBar(content: Text('Closed $name')));
-                                } catch (e) {
-                                  messenger.showSnackBar(
-                                      SnackBar(content: Text('Close failed: $e')));
-                                }
-                              },
-                              child: const Text('Close',
-                                  style: TextStyle(fontSize: 12)),
-                            ),
-                          ],
+                            onPressed: () async {
+                              final messenger = ScaffoldMessenger.of(context);
+                              try {
+                                await fleet.api?.commandDevice(id, 'call',
+                                    args: {'destination': floor});
+                                await _refreshStatuses();
+                                await fleet.refreshRobotsOnly();
+                                messenger.showSnackBar(SnackBar(
+                                    content: Text('Called $name to $floor')));
+                              } catch (e) {
+                                messenger.showSnackBar(SnackBar(
+                                    content: Text('Lift call failed: $e')));
+                              }
+                            },
+                            child: const Text('Call Lift',
+                                style: TextStyle(fontSize: 12)),
+                          ),
                         ],
                       ),
                     ],
                   ),
                 );
               }),
+              if (selectedDoor != null)
+                Builder(
+                  builder: (_) {
+                    final doorId = selectedDoor['id']?.toString() ?? '';
+                    final doorName = selectedDoor['name']?.toString() ?? 'Door';
+                    final st = _deviceStatuses[doorId];
+                    final stateStr =
+                        (st?['state'] ?? 'unknown').toString().toLowerCase();
+                    final isOpen = stateStr == 'open';
+                    final isClosed = stateStr == 'closed';
+                    final statusLabel = isOpen
+                        ? 'Opened'
+                        : (isClosed ? 'Closed' : 'Unknown');
+                    final actionCmd = isOpen ? 'close' : 'open';
+                    final actionLabel = isOpen ? 'Close' : 'Open';
+                    final statusColor = isOpen
+                        ? Colors.green
+                        : (isClosed ? Colors.deepOrange : Colors.blueGrey);
+
+                    return Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: colors.background,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: colors.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.sensor_door_outlined,
+                                  size: 16, color: Colors.amber.shade700),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'Doors',
+                                style: TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 13),
+                              ),
+                              const Spacer(),
+                              Chip(
+                                visualDensity: VisualDensity.compact,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                backgroundColor:
+                                    statusColor.withValues(alpha: 0.14),
+                                side: BorderSide(
+                                    color: statusColor.withValues(alpha: 0.45)),
+                                label: Text(
+                                  statusLabel,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: statusColor.shade700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: doorId,
+                                  isDense: true,
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 6),
+                                  ),
+                                  items: doors
+                                      .map((d) => DropdownMenuItem(
+                                            value: d['id']?.toString() ?? '',
+                                            child: Text(
+                                              d['name']?.toString() ?? 'Door',
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  const TextStyle(fontSize: 12),
+                                            ),
+                                          ))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => _selectedDoorId = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.tonal(
+                                style: FilledButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12),
+                                  backgroundColor:
+                                      statusColor.withValues(alpha: 0.16),
+                                  foregroundColor: statusColor.shade800,
+                                ),
+                                onPressed: () async {
+                                  final messenger =
+                                      ScaffoldMessenger.of(context);
+                                  try {
+                                    await fleet.api
+                                        ?.commandDevice(doorId, actionCmd);
+                                    await _refreshStatuses();
+                                    await fleet.refreshRobotsOnly();
+                                    messenger.showSnackBar(SnackBar(
+                                        content: Text(
+                                            '${isOpen ? "Closed" : "Opened"} $doorName')));
+                                  } catch (e) {
+                                    messenger.showSnackBar(SnackBar(
+                                        content: Text(
+                                            'Door $actionCmd failed: $e')));
+                                  }
+                                },
+                                child: Text(actionLabel,
+                                    style: const TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+            ],
           ],
         ),
       ),

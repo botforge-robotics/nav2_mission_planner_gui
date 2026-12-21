@@ -1690,6 +1690,220 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
     widget.onDraftPose?.call(world.dx, world.dy, newYaw);
   }
 
+  void _showInteractiveDoorDialog(
+      Map<String, dynamic> door, FleetProvider fleet) {
+    final doorName = door['name']?.toString() ?? 'door';
+    final dev = fleet.devices.cast<Map<String, dynamic>?>().firstWhere(
+          (d) => d?['type'] == 'door' && d?['name']?.toString() == doorName,
+          orElse: () => null,
+        );
+    final devId = dev?['id']?.toString() ?? '';
+    final st = fleet.deviceStatuses[doorName];
+    final stateStr = (st?['state'] ?? 'open').toString().toLowerCase();
+    final isOpen = stateStr == 'open';
+    final nextCmd = isOpen ? 'close' : 'open';
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.sensor_door_outlined, size: 20),
+            const SizedBox(width: 8),
+            Text(doorName),
+          ],
+        ),
+        content: Text('Current Status: ${isOpen ? "Opened" : "Closed"}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: devId.isEmpty
+                ? null
+                : () async {
+                    Navigator.of(ctx).pop();
+                    final messenger = ScaffoldMessenger.of(context);
+                    try {
+                      await fleet.api?.commandDevice(devId, nextCmd);
+                      await fleet.refreshRobotsOnly();
+                      messenger.showSnackBar(SnackBar(
+                          content: Text(
+                              '${isOpen ? "Closed" : "Opened"} $doorName')));
+                    } catch (e) {
+                      messenger.showSnackBar(
+                          SnackBar(content: Text('Door command failed: $e')));
+                    }
+                  },
+            child: Text(isOpen ? 'Close Door' : 'Open Door'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showInteractiveLiftDialog(
+      Map<String, dynamic> lift, FleetProvider fleet) {
+    final liftName = lift['name']?.toString() ?? 'lift_E1';
+    final dev = fleet.devices.cast<Map<String, dynamic>?>().firstWhere(
+          (d) => d?['type'] == 'lift' && d?['name']?.toString() == liftName,
+          orElse: () => null,
+        );
+    final devId = dev?['id']?.toString() ?? '';
+    final st = fleet.deviceStatuses[liftName];
+    final detail = st?['detail'] is Map
+        ? Map<String, dynamic>.from(st!['detail'] as Map)
+        : const <String, dynamic>{};
+    final curFloor = detail['currentFloor']?.toString() ?? '?';
+    final doorSt = detail['doorState']?.toString() ?? 'unknown';
+    final levels =
+        (lift['levels'] as List?)?.map((e) => e.toString()).toList() ??
+            ['L1', 'L2'];
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.elevator_rounded, size: 20),
+            const SizedBox(width: 8),
+            Text(liftName),
+          ],
+        ),
+        content: Text('Floor: $curFloor · Door: $doorSt'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+          ...levels.map(
+            (lvl) => FilledButton.tonal(
+              onPressed: devId.isEmpty
+                  ? null
+                  : () async {
+                      Navigator.of(ctx).pop();
+                      final messenger = ScaffoldMessenger.of(context);
+                      try {
+                        await fleet.api?.commandDevice(devId, 'call',
+                            args: {'destination': lvl});
+                        await fleet.refreshRobotsOnly();
+                        messenger.showSnackBar(SnackBar(
+                            content: Text('Called $liftName to $lvl')));
+                      } catch (e) {
+                        messenger.showSnackBar(
+                            SnackBar(content: Text('Lift call failed: $e')));
+                      }
+                    },
+              child: Text('Call $lvl'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showInteractiveRobotDialog(FleetRobotInfo robot, FleetProvider fleet) {
+    final destinations = widget.locations
+        .map((l) => l['name']?.toString() ?? '')
+        .where((n) => n.isNotEmpty && !n.startsWith('door_v_'))
+        .toList();
+    String selectedTarget =
+        destinations.isNotEmpty ? destinations.first : 'L1_north_room';
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.smart_toy_outlined, size: 20),
+              const SizedBox(width: 8),
+              Text(robot.name),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                  'Status: ${robot.status} · Floor: ${robot.levelName ?? "-"} · Battery: ${robot.batteryPercent?.toStringAsFixed(0) ?? "-"}%'),
+              const SizedBox(height: 12),
+              if (destinations.isNotEmpty)
+                DropdownButtonFormField<String>(
+                  initialValue: selectedTarget,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Send To Waypoint',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: destinations
+                      .map((d) => DropdownMenuItem(value: d, child: Text(d)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDlgState(() => selectedTarget = v);
+                  },
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            OutlinedButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                final messenger = ScaffoldMessenger.of(context);
+                try {
+                  await fleet.api?.dispatchRmfTask(
+                    category: 'patrol',
+                    description: {
+                      'places': ['dock_${robot.name}'],
+                      'rounds': 1,
+                    },
+                    robotName: robot.name,
+                  );
+                  await fleet.refreshRobotsOnly();
+                  messenger.showSnackBar(SnackBar(
+                      content: Text('Dispatched ${robot.name} to dock')));
+                } catch (e) {
+                  messenger.showSnackBar(
+                      SnackBar(content: Text('Dock dispatch failed: $e')));
+                }
+              },
+              child: const Text('Dock'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                Navigator.of(ctx).pop();
+                final messenger = ScaffoldMessenger.of(context);
+                try {
+                  await fleet.api?.dispatchRmfTask(
+                    category: 'patrol',
+                    description: {
+                      'places': [selectedTarget],
+                      'rounds': 1,
+                    },
+                    robotName: robot.name,
+                  );
+                  await fleet.refreshRobotsOnly();
+                  messenger.showSnackBar(SnackBar(
+                      content:
+                          Text('Dispatched ${robot.name} → $selectedTarget')));
+                } catch (e) {
+                  messenger.showSnackBar(
+                      SnackBar(content: Text('Dispatch failed: $e')));
+                }
+              },
+              child: const Text('Dispatch Go-To'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _handleMapLongPress(Offset globalPosition) {
     final grid = _grid;
     final contentPoint = _globalToContent(globalPosition);
@@ -2095,7 +2309,44 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
         final hitTol = max(0.5, r.footprintRadius * 2.5);
         if (dist < hitTol) {
           fleet?.selectRobot(r.id);
-          widget.onFleetRobotTap?.call(r);
+          if (widget.onFleetRobotTap != null) {
+            widget.onFleetRobotTap!.call(r);
+          } else if (fleet != null && fleet.isFleetMode) {
+            _showInteractiveRobotDialog(r, fleet);
+          }
+          return;
+        }
+      }
+    }
+
+    if (fleet != null && fleet.isFleetMode) {
+      final lvl = selectedLvlName ?? 'L1';
+      // Hit-test doors on current level
+      for (final door in fleet.buildingDoors) {
+        if ((door['levelName'] ?? 'L1').toString() != lvl) continue;
+        final mx = (((door['startX'] as num?)?.toDouble() ?? 0.0) +
+                ((door['endX'] as num?)?.toDouble() ?? 0.0)) /
+            2.0;
+        final my = (((door['startY'] as num?)?.toDouble() ?? 0.0) +
+                ((door['endY'] as num?)?.toDouble() ?? 0.0)) /
+            2.0;
+        final d = sqrt(pow(mx - tapWorld.dx, 2) + pow(my - tapWorld.dy, 2));
+        if (d <= 0.95) {
+          _showInteractiveDoorDialog(door, fleet);
+          return;
+        }
+      }
+      // Hit-test lifts on current level
+      for (final lift in fleet.buildingLifts) {
+        final levels = (lift['levels'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+        if (levels.isNotEmpty && !levels.contains(lvl)) continue;
+        final lx = (lift['x'] as num?)?.toDouble() ?? 0.0;
+        final ly = (lift['y'] as num?)?.toDouble() ?? 0.0;
+        final w = (lift['width'] as num?)?.toDouble() ?? 2.2;
+        final d = (lift['depth'] as num?)?.toDouble() ?? 2.2;
+        if ((tapWorld.dx - lx).abs() <= w * 0.6 &&
+            (tapWorld.dy - ly).abs() <= d * 0.6) {
+          _showInteractiveLiftDialog(lift, fleet);
           return;
         }
       }
@@ -2626,7 +2877,8 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
       Widget activeWidget = activeChild;
       if (widget.drawingLaneMode || widget.onMapClickWorld != null) {
         activeWidget = activeChild;
-      } else if (widget.onLocationTap != null ||
+      } else if (widget.interactive ||
+          widget.onLocationTap != null ||
           widget.onDockTap != null ||
           widget.dockEditorMode ||
           widget.zoneEditorMode ||
