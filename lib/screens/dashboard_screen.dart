@@ -1577,8 +1577,18 @@ class _DashboardTasksOverviewCardState extends State<_DashboardTasksOverviewCard
                                           icon: const Icon(Icons.cancel_outlined, size: 16, color: AppColors.danger),
                                           tooltip: 'Cancel task',
                                           onPressed: () async {
-                                            await fleet.cancelRmfTask(t['id'] as String);
-                                            setState(() {});
+                                            final messenger = ScaffoldMessenger.of(context);
+                                            try {
+                                              await fleet.cancelRmfTask(t['id'] as String);
+                                              if (mounted) setState(() {});
+                                            } catch (e) {
+                                              await fleet.refreshFleet();
+                                              if (mounted) {
+                                                messenger.showSnackBar(
+                                                  SnackBar(content: Text('Cancel task failed: $e')),
+                                                );
+                                              }
+                                            }
                                           },
                                         )
                                       : const SizedBox.shrink(),

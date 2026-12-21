@@ -716,14 +716,17 @@ class FleetProvider extends ChangeNotifier {
     return res;
   }
 
+  static final RegExp _uuidRegex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
   Future<void> cancelRmfTask(String taskId) async {
     final api = _api;
     if (api == null) return;
-    try {
-      await api.cancelRmfTask(taskId);
-    } catch (_) {
-      // In case task ID is a workflow mission id
+    if (_uuidRegex.hasMatch(taskId)) {
       await api.cancelMission(taskId);
+    } else {
+      await api.cancelRmfTask(taskId);
     }
     await refreshFleet();
   }
