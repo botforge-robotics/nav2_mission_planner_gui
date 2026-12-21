@@ -303,7 +303,7 @@ class FleetProvider extends ChangeNotifier {
 
       final assigned = t['assigned_to'] is Map ? t['assigned_to'] as Map : null;
       final robotName = assigned?['name']?.toString();
-      final status = (t['status'] ?? 'queued').toString();
+      var status = (t['status'] ?? 'queued').toString();
       final startMs = (t['unix_millis_start_time'] as num?)?.toInt() ??
           (booking['unix_millis_request_time'] as num?)?.toInt() ??
           (booking['unix_millis_earliest_start_time'] as num?)?.toInt();
@@ -311,6 +311,17 @@ class FleetProvider extends ChangeNotifier {
       final displayMs = (finishMs != null && finishMs > 0)
           ? finishMs
           : ((startMs != null && startMs > 0) ? startMs : null);
+
+      // Tasks from previous days/sessions (>2h old) that never reached a
+      // terminal state (e.g. rmf-core restarted mid-task) shouldn't show as underway.
+      final activeSet = {'underway', 'queued', 'standby', 'active', 'assigned'};
+      if (activeSet.contains(status.toLowerCase()) &&
+          startMs != null &&
+          startMs > 0 &&
+          DateTime.now().millisecondsSinceEpoch - startMs >
+              const Duration(hours: 2).inMilliseconds) {
+        status = 'canceled';
+      }
 
       merged.add({
         'id': id,
