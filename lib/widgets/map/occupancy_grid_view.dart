@@ -224,6 +224,10 @@ class OccupancyGridView extends StatefulWidget {
     this.fleetRobotTrails = const {},
     this.activeFleetRobotNames = const {},
     this.selectedFleetRobotId,
+    this.fleetDoors = const [],
+    this.fleetLifts = const [],
+    this.deviceStatuses = const {},
+    this.currentLevelName,
     this.onFleetRobotTap,
     this.roadNetwork,
     this.showRoadNetwork = true,
@@ -418,6 +422,10 @@ class OccupancyGridView extends StatefulWidget {
   final Map<String, List<Offset>> fleetRobotTrails;
   final Set<String> activeFleetRobotNames;
   final String? selectedFleetRobotId;
+  final List<Map<String, dynamic>> fleetDoors;
+  final List<Map<String, dynamic>> fleetLifts;
+  final Map<String, Map<String, dynamic>> deviceStatuses;
+  final String? currentLevelName;
   final ValueChanged<FleetRobotInfo>? onFleetRobotTap;
 
   static nav_msgs.OccupancyGrid? get cachedGrid => _OccupancyGridViewState._cachedGrid;
@@ -2203,6 +2211,10 @@ class _OccupancyGridViewState extends State<OccupancyGridView> {
             fleetRobotTrails: trailsSnapshot,
             activeFleetRobotNames: activeTaskRobotNames,
             selectedFleetRobotId: effectiveSelectedRobotId,
+            fleetDoors: showOverlays ? (fleet?.buildingDoors ?? const []) : const [],
+            fleetLifts: showOverlays ? (fleet?.buildingLifts ?? const []) : const [],
+            deviceStatuses: fleet?.deviceStatuses ?? const {},
+            currentLevelName: curLvlName,
             dockPose:
                 (widget.showDock && showOverlays && !widget.dockEditorMode) ? _resolvedDockPose : null,
             standoffPose:
@@ -2778,6 +2790,10 @@ class _OccupancyGridPainter extends CustomPainter {
     this.fleetRobotTrails = const {},
     this.activeFleetRobotNames = const {},
     this.selectedFleetRobotId,
+    this.fleetDoors = const [],
+    this.fleetLifts = const [],
+    this.deviceStatuses = const {},
+    this.currentLevelName,
     required this.dockPose,
     this.standoffPose,
     required this.path,
@@ -2840,6 +2856,10 @@ class _OccupancyGridPainter extends CustomPainter {
   final Map<String, List<Offset>> fleetRobotTrails;
   final Set<String> activeFleetRobotNames;
   final String? selectedFleetRobotId;
+  final List<Map<String, dynamic>> fleetDoors;
+  final List<Map<String, dynamic>> fleetLifts;
+  final Map<String, Map<String, dynamic>> deviceStatuses;
+  final String? currentLevelName;
   final geometry_msgs.PoseStamped? dockPose;
   final ({double x, double y, double theta})? standoffPose;
   final nav_msgs.Path? path;
@@ -2893,6 +2913,9 @@ class _OccupancyGridPainter extends CustomPainter {
     if (zones.isNotEmpty) _drawZones(canvas);
     if (drawingLaneMode) _drawLaneDraft(canvas);
     if (showRoadNetwork && roadNetwork != null) _drawRoadNetwork(canvas);
+    if (fleetLifts.isNotEmpty || fleetDoors.isNotEmpty) {
+      _drawBuildingLiftsAndDoors(canvas);
+    }
 
 
     for (final loc in locations) {
@@ -4745,6 +4768,196 @@ class _OccupancyGridPainter extends CustomPainter {
     return false;
   }
 
+  void _drawBuildingLiftsAndDoors(Canvas canvas) {
+    final lvl = currentLevelName ?? 'L1';
+    final res = grid.info.resolution;
+    if (res <= 0) return;
+
+    // 1. Draw 2D Lifts (shaft + cabin presence + landing door state)
+    for (final lift in fleetLifts) {
+      final levels = (lift['levels'] as List?)?.map((e) => e.toString()).toList() ?? const [];
+      if (levels.isNotEmpty && !levels.contains(lvl)) continue;
+      final name = lift['name']?.toString() ?? 'lift';
+      final lx = (lift['x'] as num?)?.toDouble() ?? 0.0;
+      final ly = (lift['y'] as num?)?.toDouble() ?? 0.0;
+      final w = (lift['width'] as num?)?.toDouble() ?? 2.2;
+      final d = (lift['depth'] as num?)?.toDouble() ?? 2.2;
+
+      final st = deviceStatuses[name];
+      final detail = st?['detail'] is Map ? Map<String, dynamic>.from(st!['detail'] as Map) : const <String, dynamic>{};
+      final curFloor = detail['currentFloor']?.toString();
+      final destFloor = detail['destinationFloor']?.toString();
+      final doorSt = (detail['doorState'] ?? st?['state'] ?? 'unknown').toString().toLowerCase();
+      final motionSt = (detail['motionState'] ?? 'stopped').toString().toLowerCase();
+      final cabinHere = curFloor == null || curFloor == lvl;
+      final isMoving = motionSt == 'up' || motionSt == 'down';
+
+      final topLeft = _worldToPixel(grid, lx - w / 2, ly + d / 2);
+      final bottomRight = _worldToPixel(grid, lx + w / 2, ly - d / 2);
+      final rect = Rect.fromPoints(topLeft, bottomRight);
+
+      // Shaft background
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = cabinHere
+              ? (isMoving ? Colors.amber : Colors.cyan).withValues(alpha: 0.22)
+              : Colors.blueGrey.withValues(alpha: 0.14)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = cabinHere ? Colors.cyan.shade600 : Colors.blueGrey.shade400
+          ..strokeWidth = 2.0 * markerScale
+          ..style = PaintingStyle.stroke,
+      );
+
+      // Landing door on west side of shaft
+      final doorTop = _worldToPixel(grid, lx - w / 2, ly + 0.9);
+      final doorBot = _worldToPixel(grid, lx - w / 2, ly - 0.9);
+      final doorOpen = doorSt == 'open';
+      canvas.drawLine(
+        doorTop,
+        doorBot,
+        Paint()
+          ..color = doorOpen ? Colors.green.shade500 : Colors.amber.shade700
+          ..strokeWidth = (doorOpen ? 2.5 : 5.0) * markerScale
+          ..strokeCap = StrokeCap.round,
+      );
+
+      if (showLabels) {
+        final statusText = cabinHere
+            ? '$name [$lvl] · ${doorOpen ? "OPEN" : doorSt.toUpperCase()}'
+            : '$name (at $curFloor${destFloor != null && destFloor == lvl ? " → $lvl" : ""})';
+        final tp = TextPainter(
+          text: TextSpan(
+            text: statusText,
+            style: TextStyle(
+              color: isDark ? Colors.white : Colors.black87,
+              fontSize: 9.5 * markerScale,
+              fontWeight: FontWeight.w700,
+              backgroundColor: (isDark ? Colors.black : Colors.white).withValues(alpha: 0.72),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final c = rect.center;
+        _paintUpright(canvas, c, () {
+          tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy - tp.height / 2));
+        });
+      }
+    }
+
+    // 2. Draw 2D Swing / Sliding Doors with open/closed leaf animation geometry
+    for (final door in fleetDoors) {
+      if ((door['levelName'] ?? 'L1').toString() != lvl) continue;
+      final name = door['name']?.toString() ?? 'door';
+      final x1 = (door['startX'] as num?)?.toDouble() ?? 0.0;
+      final y1 = (door['startY'] as num?)?.toDouble() ?? 0.0;
+      final x2 = (door['endX'] as num?)?.toDouble() ?? 0.0;
+      final y2 = (door['endY'] as num?)?.toDouble() ?? 0.0;
+      final doorType = (door['door_type'] ?? 'double_swing').toString();
+
+      final st = deviceStatuses[name];
+      final stateStr = (st?['state'] ?? 'open').toString().toLowerCase();
+      final isOpen = stateStr != 'closed';
+
+      final p1 = _worldToPixel(grid, x1, y1);
+      final p2 = _worldToPixel(grid, x2, y2);
+      final mid = Offset((p1.dx + p2.dx) / 2, (p1.dy + p2.dy) / 2);
+
+      // Hinge jamb dots
+      final jambPaint = Paint()..color = isOpen ? Colors.teal.shade600 : Colors.deepOrange.shade600;
+      canvas.drawCircle(p1, 3.0 * markerScale, jambPaint);
+      canvas.drawCircle(p2, 3.0 * markerScale, jambPaint);
+
+      if (!isOpen) {
+        // Closed: solid barrier bar across doorway
+        canvas.drawLine(
+          p1,
+          p2,
+          Paint()
+            ..color = Colors.deepOrange.shade600
+            ..strokeWidth = 4.5 * markerScale
+            ..strokeCap = StrokeCap.round,
+        );
+      } else {
+        // Open threshold (dashed/subtle) + swung leaves into room
+        canvas.drawLine(
+          p1,
+          p2,
+          Paint()
+            ..color = Colors.green.withValues(alpha: 0.35)
+            ..strokeWidth = 1.8 * markerScale,
+        );
+        if (doorType.contains('swing')) {
+          final dx = p2.dx - p1.dx;
+          final dy = p2.dy - p1.dy;
+          final len = sqrt(dx * dx + dy * dy);
+          if (len > 2.0) {
+            final leafLen = doorType.startsWith('double') ? len * 0.48 : len * 0.92;
+            // Swing into room (away from y=0 corridor: +y in world => -dy in pixel)
+            final swingIntoNorth = (y1 + y2) / 2 >= 0;
+            final nx = -dy / len;
+            final ny = dx / len;
+            // In pixel coords, world +y is negative pixel y (ny < 0)
+            final sign = (swingIntoNorth ? (ny <= 0 ? 1.0 : -1.0) : (ny >= 0 ? 1.0 : -1.0));
+            final leafPaint = Paint()
+              ..color = Colors.green.shade600
+              ..strokeWidth = 3.2 * markerScale
+              ..strokeCap = StrokeCap.round;
+            final arcPaint = Paint()
+              ..color = Colors.green.withValues(alpha: 0.28)
+              ..strokeWidth = 1.3 * markerScale
+              ..style = PaintingStyle.stroke;
+
+            final tip1 = Offset(p1.dx + nx * leafLen * sign, p1.dy + ny * leafLen * sign);
+            canvas.drawLine(p1, tip1, leafPaint);
+            canvas.drawArc(
+              Rect.fromCircle(center: p1, radius: leafLen),
+              atan2(p2.dy - p1.dy, p2.dx - p1.dx),
+              (swingIntoNorth ? -pi / 2 : pi / 2),
+              false,
+              arcPaint,
+            );
+
+            if (doorType.startsWith('double')) {
+              final tip2 = Offset(p2.dx + nx * leafLen * sign, p2.dy + ny * leafLen * sign);
+              canvas.drawLine(p2, tip2, leafPaint);
+              canvas.drawArc(
+                Rect.fromCircle(center: p2, radius: leafLen),
+                atan2(p1.dy - p2.dy, p1.dx - p2.dx),
+                (swingIntoNorth ? pi / 2 : -pi / 2),
+                false,
+                arcPaint,
+              );
+            }
+          }
+        }
+      }
+
+      if (showLabels) {
+        final tp = TextPainter(
+          text: TextSpan(
+            text: '$name (${isOpen ? "OPEN" : "CLOSED"})',
+            style: TextStyle(
+              color: isOpen ? Colors.green.shade800 : Colors.deepOrange.shade800,
+              fontSize: 8.5 * markerScale,
+              fontWeight: FontWeight.w700,
+              backgroundColor: (isDark ? Colors.black : Colors.white).withValues(alpha: 0.72),
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final labelPos = Offset(mid.dx, mid.dy - 10 * markerScale);
+        _paintUpright(canvas, labelPos, () {
+          tp.paint(canvas, Offset(labelPos.dx - tp.width / 2, labelPos.dy - tp.height / 2));
+        });
+      }
+    }
+  }
+
   @override
   bool shouldRepaint(covariant _OccupancyGridPainter oldDelegate) =>
       oldDelegate.image != image ||
@@ -4754,6 +4967,10 @@ class _OccupancyGridPainter extends CustomPainter {
       oldDelegate.activeFleetRobotNames.length != activeFleetRobotNames.length ||
       !oldDelegate.activeFleetRobotNames.containsAll(activeFleetRobotNames) ||
       _fleetRobotsChanged(oldDelegate.fleetRobots, fleetRobots) ||
+      oldDelegate.fleetDoors != fleetDoors ||
+      oldDelegate.fleetLifts != fleetLifts ||
+      oldDelegate.deviceStatuses != deviceStatuses ||
+      oldDelegate.currentLevelName != currentLevelName ||
       oldDelegate.dockPose != dockPose ||
       oldDelegate.standoffPose != standoffPose ||
       oldDelegate.path != path ||

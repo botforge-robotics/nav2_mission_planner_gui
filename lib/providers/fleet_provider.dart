@@ -24,6 +24,10 @@ class FleetProvider extends ChangeNotifier {
   List<FleetLevelInfo> _levels = [];
   List<FleetInfo> _fleets = [];
   List<Map<String, dynamic>> _activeMissions = [];
+  List<Map<String, dynamic>> _buildingDoors = [];
+  List<Map<String, dynamic>> _buildingLifts = [];
+  List<Map<String, dynamic>> _devices = [];
+  final Map<String, Map<String, dynamic>> _deviceStatuses = {};
 
   String? _selectedRobotId;
   String? _selectedLevelId;
@@ -39,6 +43,10 @@ class FleetProvider extends ChangeNotifier {
   List<FleetLevelInfo> get levels => List.unmodifiable(_levels);
   List<FleetInfo> get fleets => List.unmodifiable(_fleets);
   List<Map<String, dynamic>> get activeMissions => List.unmodifiable(_activeMissions);
+  List<Map<String, dynamic>> get buildingDoors => List.unmodifiable(_buildingDoors);
+  List<Map<String, dynamic>> get buildingLifts => List.unmodifiable(_buildingLifts);
+  List<Map<String, dynamic>> get devices => List.unmodifiable(_devices);
+  Map<String, Map<String, dynamic>> get deviceStatuses => Map.unmodifiable(_deviceStatuses);
 
   String? get selectedRobotId => _selectedRobotId;
   FleetRobotInfo? get selectedRobot {
@@ -340,6 +348,7 @@ class FleetProvider extends ChangeNotifier {
         results[2] as List<Map<String, dynamic>>,
         _robots,
       );
+      unawaited(_refreshDeviceStatuses());
       _error = null;
       notifyListeners();
     } catch (e) {
@@ -378,12 +387,80 @@ class FleetProvider extends ChangeNotifier {
       if (_selectedRobotId == null && _robots.isNotEmpty) {
         _selectedRobotId = _robots.first.id;
       }
+      await _refreshBuildingAndDevices();
     } catch (e) {
       _error = e.toString();
     } finally {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> _refreshBuildingAndDevices() async {
+    final api = _api;
+    if (api == null || !_isFleetMode) return;
+    try {
+      final buildings = await api.getBuildings().catchError((_) => <Map<String, dynamic>>[]);
+      if (buildings.isNotEmpty) {
+        final bId = buildings.first['id']?.toString() ?? '';
+        if (bId.isNotEmpty) {
+          final graph = await api.getBuildingGraph(bId).catchError((_) => <String, dynamic>{});
+          final rawWps = (graph['waypoints'] as List? ?? []).whereType<Map>();
+          final wpById = <String, Map>{};
+          for (final w in rawWps) {
+            final id = w['id']?.toString() ?? '';
+            if (id.isNotEmpty) wpById[id] = w;
+          }
+          final resolvedDoors = <Map<String, dynamic>>[];
+          for (final d in (graph['doors'] as List? ?? []).whereType<Map>()) {
+            final s = wpById[d['start_idx']?.toString() ?? ''];
+            final e = wpById[d['end_idx']?.toString() ?? ''];
+            if (s == null || e == null) continue;
+            resolvedDoors.add({
+              'id': d['id']?.toString() ?? d['name']?.toString() ?? '',
+              'name': d['name']?.toString() ?? 'door',
+              'door_type': d['door_type']?.toString() ?? 'double_swing',
+              'levelName': (d['levelName'] ?? s['levelName'] ?? 'L1').toString(),
+              'startX': (s['x'] as num?)?.toDouble() ?? 0.0,
+              'startY': (s['y'] as num?)?.toDouble() ?? 0.0,
+              'endX': (e['x'] as num?)?.toDouble() ?? 0.0,
+              'endY': (e['y'] as num?)?.toDouble() ?? 0.0,
+            });
+          }
+          _buildingDoors = resolvedDoors;
+          _buildingLifts = (graph['lifts'] as List? ?? [])
+              .whereType<Map>()
+              .map((l) => Map<String, dynamic>.from(l))
+              .toList();
+        }
+      }
+      _devices = await api.getDevices().catchError((_) => <Map<String, dynamic>>[]);
+      await _refreshDeviceStatuses();
+    } catch (_) {}
+  }
+
+  Future<void> _refreshDeviceStatuses() async {
+    final api = _api;
+    if (api == null || !_isFleetMode || !isAuthenticated) return;
+    try {
+      if (_devices.isEmpty) {
+        _devices = await api.getDevices().catchError((_) => <Map<String, dynamic>>[]);
+      }
+      final targets = _devices
+          .where((d) => d['type'] == 'lift' || d['type'] == 'door')
+          .toList();
+      if (targets.isEmpty) return;
+      await Future.wait(targets.map((dev) async {
+        final id = dev['id']?.toString() ?? '';
+        final name = dev['name']?.toString() ?? '';
+        if (id.isEmpty || name.isEmpty) return;
+        try {
+          final st = await api.getDeviceStatus(id);
+          _deviceStatuses[name] = st;
+        } catch (_) {}
+      }));
+      notifyListeners();
+    } catch (_) {}
   }
 
   /// Syncs traffic lanes and waypoints to Open-RMF building graph on the Fleet Server.
